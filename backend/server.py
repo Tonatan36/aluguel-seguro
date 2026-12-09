@@ -117,6 +117,65 @@ def criar_imovel():
         return jsonify({"erro": str(exc)}), 500
 
 
+@app.get("/api/inquilinos")
+def listar_inquilinos():
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select id, nome, email, telefone, cpf, renda_mensal, "
+                    "garantia_tipo, criado_em from inquilinos "
+                    "order by criado_em desc limit 50"
+                )
+                return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/inquilinos")
+def criar_inquilino():
+    dados = request.get_json(silent=True) or {}
+    nome = (dados.get("nome") or "").strip()
+    if not nome:
+        return jsonify({"erro": "Falta o nome do inquilino"}), 400
+    renda = dados.get("renda_mensal")
+    if renda not in (None, ""):
+        try:
+            renda = float(renda)
+        except (TypeError, ValueError):
+            return jsonify({"erro": "renda_mensal precisa ser número"}), 400
+    else:
+        renda = None
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "insert into inquilinos "
+                    "(nome, email, telefone, cpf, renda_mensal, "
+                    " garantia_tipo, garantia_detalhe) "
+                    "values (%s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
+                    (
+                        nome,
+                        dados.get("email") or None,
+                        dados.get("telefone") or None,
+                        dados.get("cpf") or None,
+                        renda,
+                        dados.get("garantia_tipo") or None,
+                        dados.get("garantia_detalhe") or None,
+                    ),
+                )
+                inquilino = cur.fetchone()
+                cur.execute(
+                    "insert into eventos_timeline "
+                    "(tipo, descricao, ator) values ('cadastro', %s, 'app')",
+                    (f"Inquilino cadastrado: {nome}",),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "id": str(inquilino["id"])}), 201
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
 @app.get("/")
 def index():
     return send_from_directory(str(ROOT), "cadastro-imovel.html")

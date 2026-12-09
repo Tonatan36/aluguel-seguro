@@ -17,7 +17,8 @@ Desenho aprovado em 07/12/2026; kickoff do MVP em 08/12/2026.
 - `schema.sql` — 7 tabelas do MVP: `proprietarios`, `imoveis`, `inquilinos`, `contratos`, `pagamentos`, `vistorias`, `eventos_timeline`. Rodar no SQL Editor do Neon após criar o projeto.
 - `.env.example` — modelo de variáveis de ambiente (sem segredos reais)
 - `cadastro-imovel.html` — primeira tela, ligada ao Neon pelo backend local
-- `backend/server.py` — backend local em Flask: `GET /api/proprietarios`, `POST /api/imoveis` (grava em `imoveis` e em `eventos_timeline`). A connection string fica só no `.env` local.
+- `cadastro-inquilino.html` — segunda tela, ligada ao Neon pelo backend local
+- `backend/server.py` — backend local em Flask: `GET /api/proprietarios`, `POST /api/imoveis` (grava em `imoveis` e em `eventos_timeline`), `GET /api/inquilinos`, `POST /api/inquilinos` (grava em `inquilinos` e em `eventos_timeline`). A connection string fica só no `.env` local.
 
 ## Primeiro dia (passo a passo)
 
