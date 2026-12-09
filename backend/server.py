@@ -403,9 +403,66 @@ def criar_vistoria():
         return jsonify({"erro": str(exc)}), 500
 
 
+@app.get("/api/dashboard")
+def dashboard():
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select count(*) as total from imoveis")
+                imoveis = cur.fetchone()["total"]
+                cur.execute("select count(*) as total from inquilinos")
+                inquilinos = cur.fetchone()["total"]
+                cur.execute("select count(*) as total from contratos where status='assinado'")
+                contratos_ativos = cur.fetchone()["total"]
+                cur.execute("select count(*) as total from contratos")
+                contratos_total = cur.fetchone()["total"]
+                cur.execute(
+                    "select coalesce(sum(valor),0) as total from pagamentos "
+                    "where status='pendente' and date_trunc('month', vencimento) = date_trunc('month', current_date)"
+                )
+                a_receber_mes = float(cur.fetchone()["total"])
+                cur.execute(
+                    "select coalesce(sum(valor),0) as total from pagamentos "
+                    "where status='pago' and date_trunc('month', pago_em) = date_trunc('month', current_date)"
+                )
+                recebido_mes = float(cur.fetchone()["total"])
+                cur.execute(
+                    "select coalesce(sum(valor),0) as total from pagamentos "
+                    "where status='pendente' and vencimento < current_date"
+                )
+                atrasado = float(cur.fetchone()["total"])
+                cur.execute(
+                    "select id, vencimento, valor, status from pagamentos "
+                    "where status='pendente' and vencimento between current_date and current_date + interval '7 days' "
+                    "order by vencimento asc limit 10"
+                )
+                proximos = cur.fetchall()
+                cur.execute(
+                    "select id, fim from contratos where status='assinado' "
+                    "and fim between current_date and current_date + interval '30 days' "
+                    "order by fim asc limit 10"
+                )
+                vencendo = cur.fetchall()
+        return jsonify(
+            {
+                "imoveis": imoveis,
+                "inquilinos": inquilinos,
+                "contratos_ativos": contratos_ativos,
+                "contratos_total": contratos_total,
+                "a_receber_mes": a_receber_mes,
+                "recebido_mes": recebido_mes,
+                "atrasado": atrasado,
+                "proximos_vencimentos": proximos,
+                "contratos_vencendo": vencendo,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
 @app.get("/")
 def index():
-    return send_from_directory(str(ROOT), "cadastro-imovel.html")
+    return send_from_directory(str(ROOT), "dashboard.html")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Painel</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 720px; padding: 0 1rem; color: #1f2430; }
+  h1 { font-size: 1.5rem; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .card { border: 1px solid #b8bec9; border-radius: 8px; padding: 1rem; }
+  .card b { display: block; font-size: 1.4rem; margin-top: .3rem; }
+  .aviso { background: #fff7e6; border: 1px solid #e6c87a; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  nav a { display: inline-block; margin: .3rem .6rem .3rem 0; }
+  ul { padding-left: 1.2rem; }
+  li { margin-bottom: .5rem; }
+</style>
+</head>
+<body>
+<h1>Aluguel Seguro — Painel</h1>
+<p class="aviso" id="aviso">Painel do mês, lido do Neon pelo backend local.</p>
+
+<div class="cards">
+  <div class="card">Imóveis<b id="imoveis">—</b></div>
+  <div class="card">Inquilinos<b id="inquilinos">—</b></div>
+  <div class="card">Contratos assinados<b id="contratos">—</b></div>
+  <div class="card">A receber no mês<b id="a-receber">—</b></div>
+  <div class="card">Recebido no mês<b id="recebido">—</b></div>
+  <div class="card">Em atraso<b id="atrasado">—</b></div>
+</div>
+
+<h2>Próximos vencimentos (7 dias)</h2>
+<ul id="vencimentos"><li>Carregando...</li></ul>
+
+<h2>Contratos vencendo (30 dias)</h2>
+<ul id="vencendo"><li>Carregando...</li></ul>
+
+<h2>Linha do tempo (recente)</h2>
+<ul id="timeline"><li>Carregando...</li></ul>
+
+<nav>
+  <a href="/cadastro-imovel.html">+ Imóvel</a>
+  <a href="/cadastro-inquilino.html">+ Inquilino</a>
+  <a href="/cadastro-contrato.html">+ Contrato</a>
+  <a href="/pagamentos.html">Pagamentos</a>
+  <a href="/vistoria.html">Vistoria</a>
+</nav>
+
+<script>
+  var API = 'http://127.0.0.1:5000';
+  function br(v) { return 'R$ ' + parseFloat(v || 0).toFixed(2); }
+  fetch(API + '/api/dashboard').then(function (r) { return r.json(); }).then(function (d) {
+    if (d.erro) throw new Error(d.erro);
+    document.getElementById('imoveis').textContent = d.imoveis;
+    document.getElementById('inquilinos').textContent = d.inquilinos;
+    document.getElementById('contratos').textContent = d.contratos_ativos + ' de ' + d.contratos_total;
+    document.getElementById('a-receber').textContent = br(d.a_receber_mes);
+    document.getElementById('recebido').textContent = br(d.recebido_mes);
+    document.getElementById('atrasado').textContent = br(d.atrasado);
+    var v = document.getElementById('vencimentos');
+    v.innerHTML = d.proximos_vencimentos.length
+      ? d.proximos_vencimentos.map(function (p) { return '<li>' + br(p.valor) + ' · venc. ' + p.vencimento + ' · ' + p.status + '</li>'; }).join('')
+      : '<li>Nenhum vencimento nos próximos 7 dias.</li>';
+    var c = document.getElementById('vencendo');
+    c.innerHTML = d.contratos_vencendo.length
+      ? d.contratos_vencendo.map(function (x) { return '<li>Contrato termina em ' + x.fim + '</li>'; }).join('')
+      : '<li>Nenhum contrato vencendo nos próximos 30 dias.</li>';
+  }).catch(function (err) {
+    document.getElementById('aviso').textContent = 'Backend desligado ou sem conexão com o Neon: ' + err.message;
+  });
+  fetch(API + '/api/timeline').then(function (r) { return r.json(); }).then(function (dados) {
+    var ul = document.getElementById('timeline');
+    ul.innerHTML = Array.isArray(dados) && dados.length
+      ? dados.slice(0, 10).map(function (e) { return '<li>' + e.tipo + ' — ' + e.descricao + '</li>'; }).join('')
+      : '<li>Nada registrado ainda.</li>';
+  });
+</script>
+</body>
+</html>
