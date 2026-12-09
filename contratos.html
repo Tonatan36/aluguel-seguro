@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Contratos</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1 { font-size: 1.4rem; }
+  .aviso { background: #fff7e6; border: 1px solid #e6c87a; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  ul { padding-left: 1.2rem; }
+  li { margin-bottom: .8rem; }
+  nav { margin-top: 2rem; font-size: .95rem; }
+</style>
+</head>
+<body>
+<h1>Contratos</h1>
+<p class="aviso">O PDF é o rascunho para assinatura no gov.br. Depois de assinado, guarde o PDF assinado e o código de validação do gov.br no contrato.</p>
+<ul id="contratos"><li>Carregando...</li></ul>
+<nav><a href="/">← Painel</a> · <a href="/cadastro-contrato.html">+ Novo contrato</a></nav>
+<script>
+  var API = 'http://127.0.0.1:5000';
+  fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
+    var ul = document.getElementById('contratos');
+    if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhum contrato ainda.</li>'; return; }
+    ul.innerHTML = dados.map(function (c) {
+      return '<li>R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + ' · ' + c.status +
+        ' — <a href="' + API + '/api/contratos/' + c.id + '/pdf">Baixar PDF</a></li>';
+    }).join('');
+  }).catch(function () {
+    document.getElementById('contratos').innerHTML = '<li>Backend desligado: rode backend/server.py.</li>';
+  });
+</script>
+</body>
+</html>

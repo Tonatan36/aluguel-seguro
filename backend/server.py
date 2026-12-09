@@ -11,8 +11,10 @@ from pathlib import Path
 import psycopg2
 import psycopg2.extras
 from dotenv import load_dotenv
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
+
+from pdf_contrato import gerar_pdf_contrato
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -399,6 +401,32 @@ def criar_vistoria():
                 )
             conn.commit()
         return jsonify({"ok": True, "id": str(vistoria["id"])}), 201
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.get("/api/contratos/<contrato_id>/pdf")
+def baixar_pdf_contrato(contrato_id):
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select * from contratos where id=%s", (contrato_id,))
+                contrato = cur.fetchone()
+                if not contrato:
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                cur.execute("select * from proprietarios where id=%s", (contrato["proprietario_id"],))
+                proprietario = cur.fetchone() or {}
+                cur.execute("select * from imoveis where id=%s", (contrato["imovel_id"],))
+                imovel = cur.fetchone() or {}
+                cur.execute("select * from inquilinos where id=%s", (contrato["inquilino_id"],))
+                inquilino = cur.fetchone() or {}
+        pdf = gerar_pdf_contrato(contrato, proprietario, imovel, inquilino)
+        return send_file(
+            pdf,
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=f"contrato-{contrato_id[:8]}.pdf",
+        )
     except Exception as exc:  # noqa: BLE001
         return jsonify({"erro": str(exc)}), 500
 
