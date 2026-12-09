@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Cadastro de Imóvel (protótipo)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1 { font-size: 1.4rem; }
+  .aviso { background: #fff7e6; border: 1px solid #e6c87a; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: .95rem; }
+  input, select, textarea { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  .linha { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  button { margin-top: 1.5rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
+  #timeline { margin-top: 2rem; }
+  #timeline li { margin-bottom: .4rem; }
+  .ok { color: #177245; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Cadastro de imóvel</h1>
+<p class="aviso">Protótipo da sessão de 09/12/2026: tela visual ligada ao schema do Neon
+(tabela <code>imoveis</code>). Ainda <strong>não salva no banco</strong> — a conexão só entra
+depois que o projeto Neon existir e a connection string estiver no ambiente local.</p>
+
+<form id="form-imovel">
+  <label for="proprietario">Proprietário *</label>
+  <select id="proprietario" name="proprietario_id" required>
+    <option value="">Selecione (vem de proprietarios após o Neon)</option>
+  </select>
+
+  <label for="endereco">Endereço *</label>
+  <input id="endereco" name="endereco" required placeholder="Rua, número, complemento">
+
+  <div class="linha">
+    <div>
+      <label for="cidade">Cidade</label>
+      <input id="cidade" name="cidade" placeholder="João Pessoa">
+    </div>
+    <div>
+      <label for="uf">UF</label>
+      <input id="uf" name="uf" maxlength="2" placeholder="PB">
+    </div>
+  </div>
+
+  <label for="valor">Valor do aluguel (R$) *</label>
+  <input id="valor" name="valor_aluguel" type="number" min="0" step="0.01" required>
+
+  <div class="linha">
+    <div>
+      <label for="quartos">Quartos</label>
+      <input id="quartos" name="quartos" type="number" min="0">
+    </div>
+    <div>
+      <label for="vagas">Vagas</label>
+      <input id="vagas" name="vagas" type="number" min="0">
+    </div>
+  </div>
+
+  <label for="fotos">Fotos (URLs, uma por linha — entra na vistoria depois)</label>
+  <textarea id="fotos" name="fotos_url" rows="3"></textarea>
+
+  <button type="submit">Salvar imóvel</button>
+  <span id="status" role="status"></span>
+</form>
+
+<section id="timeline">
+  <h2>Linha do tempo (prévia)</h2>
+  <ul id="eventos">
+    <li>Nada cadastrado ainda nesta sessão.</li>
+  </ul>
+</section>
+
+<script>
+  // Protótipo local: ao salvar, monta o evento de timeline que o backend gravará
+  // em eventos_timeline (tipo 'cadastro') quando o Neon estiver ligado.
+  document.getElementById('form-imovel').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var endereco = document.getElementById('endereco').value.trim();
+    var valor = document.getElementById('valor').value;
+    var lista = document.getElementById('eventos');
+    if (lista.firstElementChild && lista.firstElementChild.textContent.indexOf('Nada cadastrado') === 0) {
+      lista.innerHTML = '';
+    }
+    var item = document.createElement('li');
+    item.textContent = 'cadastro — imóvel "' + endereco + '" · R$ ' + valor +
+      ' · ' + new Date().toLocaleString('pt-BR') + ' (prévia, ainda não gravado)';
+    lista.prepend(item);
+    document.getElementById('status').textContent = ' Prévia registrada. Aguardando Neon para gravar de verdade.';
+    document.getElementById('status').className = 'ok';
+  });
+</script>
+</body>
+</html>

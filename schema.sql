@@ -1,0 +1,95 @@
+-- Aluguel Seguro — schema MVP para Neon (Postgres)
+-- Rodar no SQL Editor do Neon, projeto novo separado do Supabase.
+-- Não roda sozinho: execute manualmente após criar o projeto.
+
+create extension if not exists pgcrypto;
+
+create table if not exists proprietarios (
+  id uuid primary key default gen_random_uuid(),
+  nome text not null,
+  email text not null unique,
+  telefone text,
+  cpf_cnpj text,
+  asaas_wallet_id text,
+  criado_em timestamptz not null default now()
+);
+
+create table if not exists imoveis (
+  id uuid primary key default gen_random_uuid(),
+  proprietario_id uuid not null references proprietarios(id),
+  endereco text not null,
+  cidade text,
+  uf text,
+  valor_aluguel numeric(12,2) not null,
+  quartos int,
+  vagas int,
+  fotos_url text[],
+  disponivel boolean not null default true,
+  criado_em timestamptz not null default now()
+);
+
+create table if not exists inquilinos (
+  id uuid primary key default gen_random_uuid(),
+  nome text not null,
+  email text,
+  telefone text,
+  cpf text,
+  renda_mensal numeric(12,2),
+  garantia_tipo text, -- fiador | seguro_fianca | caucao | sem_garantia
+  garantia_detalhe text,
+  criado_em timestamptz not null default now()
+);
+
+create table if not exists contratos (
+  id uuid primary key default gen_random_uuid(),
+  imovel_id uuid not null references imoveis(id),
+  inquilino_id uuid not null references inquilinos(id),
+  proprietario_id uuid not null references proprietarios(id),
+  valor numeric(12,2) not null,
+  inicio date not null,
+  fim date not null,
+  multa_pct numeric(5,2),
+  reajuste_regra text,
+  pdf_url text,
+  govbr_codigo_validacao text,
+  assinado_em timestamptz,
+  status text not null default 'rascunho', -- rascunho | assinado | encerrado
+  criado_em timestamptz not null default now()
+);
+
+create table if not exists pagamentos (
+  id uuid primary key default gen_random_uuid(),
+  contrato_id uuid not null references contratos(id),
+  vencimento date not null,
+  valor numeric(12,2) not null,
+  meio text, -- pix | boleto | cartao
+  asaas_charge_id text,
+  status text not null default 'pendente', -- pendente | pago | atrasado | cancelado
+  pago_em timestamptz,
+  split_proprietario_pct numeric(5,2) default 95,
+  criado_em timestamptz not null default now()
+);
+
+create table if not exists vistorias (
+  id uuid primary key default gen_random_uuid(),
+  contrato_id uuid not null references contratos(id),
+  tipo text not null, -- entrada | saida
+  fotos_url text[],
+  observacoes text,
+  realizada_em timestamptz,
+  criada_em timestamptz not null default now()
+);
+
+create table if not exists eventos_timeline (
+  id uuid primary key default gen_random_uuid(),
+  contrato_id uuid references contratos(id),
+  imovel_id uuid references imoveis(id),
+  tipo text not null, -- cadastro | contrato_assinado | pagamento | atraso | vistoria | aviso
+  descricao text not null,
+  ator text,
+  criado_em timestamptz not null default now()
+);
+
+create index if not exists idx_pagamentos_contrato on pagamentos(contrato_id);
+create index if not exists idx_eventos_contrato on eventos_timeline(contrato_id);
+create index if not exists idx_imoveis_proprietario on imoveis(proprietario_id);
