@@ -176,6 +176,81 @@ def criar_inquilino():
         return jsonify({"erro": str(exc)}), 500
 
 
+@app.get("/api/contratos")
+def listar_contratos():
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select id, imovel_id, inquilino_id, proprietario_id, valor, "
+                    "inicio, fim, multa_pct, status, criado_em from contratos "
+                    "order by criado_em desc limit 50"
+                )
+                return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/contratos")
+def criar_contrato():
+    dados = request.get_json(silent=True) or {}
+    imovel_id = (dados.get("imovel_id") or "").strip()
+    inquilino_id = (dados.get("inquilino_id") or "").strip()
+    proprietario_id = (dados.get("proprietario_id") or "").strip()
+    valor = dados.get("valor")
+    inicio = (dados.get("inicio") or "").strip()
+    fim = (dados.get("fim") or "").strip()
+    if not imovel_id or not inquilino_id or not proprietario_id:
+        return jsonify({"erro": "Faltam imovel_id, inquilino_id ou proprietario_id"}), 400
+    if valor in (None, "") or not inicio or not fim:
+        return jsonify({"erro": "Faltam valor, inicio ou fim"}), 400
+    try:
+        valor = float(valor)
+    except (TypeError, ValueError):
+        return jsonify({"erro": "valor precisa ser número"}), 400
+    multa = dados.get("multa_pct")
+    if multa not in (None, ""):
+        try:
+            multa = float(multa)
+        except (TypeError, ValueError):
+            return jsonify({"erro": "multa_pct precisa ser número"}), 400
+    else:
+        multa = None
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "insert into contratos "
+                    "(imovel_id, inquilino_id, proprietario_id, valor, inicio, "
+                    " fim, multa_pct, reajuste_regra) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
+                    (
+                        imovel_id,
+                        inquilino_id,
+                        proprietario_id,
+                        valor,
+                        inicio,
+                        fim,
+                        multa,
+                        dados.get("reajuste_regra") or None,
+                    ),
+                )
+                contrato = cur.fetchone()
+                cur.execute(
+                    "insert into eventos_timeline "
+                    "(contrato_id, tipo, descricao, ator) "
+                    "values (%s, 'cadastro', %s, 'app')",
+                    (
+                        contrato["id"],
+                        f"Contrato criado: R$ {valor:.2f} de {inicio} a {fim}",
+                    ),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "id": str(contrato["id"])}), 201
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
 @app.get("/")
 def index():
     return send_from_directory(str(ROOT), "cadastro-imovel.html")

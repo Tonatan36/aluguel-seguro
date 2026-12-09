@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Cadastro de Contrato</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1 { font-size: 1.4rem; }
+  .aviso { background: #eef4ff; border: 1px solid #9db8e8; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: .95rem; }
+  input, select { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  .linha { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  button { margin-top: 1.5rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
+  nav { margin-top: 2rem; font-size: .95rem; }
+  .ok { color: #177245; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Cadastro de contrato</h1>
+<p class="aviso" id="aviso">Ligada ao Neon pelo backend local (<code>backend/server.py</code>).
+Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois.</p>
+
+<form id="form-contrato">
+  <label for="proprietario">Proprietário *</label>
+  <select id="proprietario" required><option value="">Carregando...</option></select>
+
+  <label for="imovel">Imóvel *</label>
+  <select id="imovel" required><option value="">Carregando...</option></select>
+
+  <label for="inquilino">Inquilino *</label>
+  <select id="inquilino" required><option value="">Carregando...</option></select>
+
+  <label for="valor">Valor mensal (R$) *</label>
+  <input id="valor" type="number" min="0" step="0.01" required>
+
+  <div class="linha">
+    <div>
+      <label for="inicio">Início *</label>
+      <input id="inicio" type="date" required>
+    </div>
+    <div>
+      <label for="fim">Fim *</label>
+      <input id="fim" type="date" required>
+    </div>
+  </div>
+
+  <div class="linha">
+    <div>
+      <label for="multa">Multa (% em caso de rescisão)</label>
+      <input id="multa" type="number" min="0" step="0.01" placeholder="Ex.: 10">
+    </div>
+    <div>
+      <label for="reajuste">Regra de reajuste</label>
+      <input id="reajuste" placeholder="Ex.: IPCA anual">
+    </div>
+  </div>
+
+  <button type="submit">Salvar contrato</button>
+  <span id="status" role="status"></span>
+</form>
+
+<nav><a href="/">← Voltar para cadastro de imóvel</a> · <a href="/cadastro-inquilino.html">Cadastro de inquilino →</a></nav>
+
+<script>
+  var API = 'http://127.0.0.1:5000';
+  function carregar(url, selId, rotulo) {
+    return fetch(API + url).then(function (r) { return r.json(); }).then(function (dados) {
+      var sel = document.getElementById(selId);
+      if (!Array.isArray(dados) || !dados.length) {
+        sel.innerHTML = '<option value="">Nenhum ' + rotulo + ' cadastrado ainda</option>';
+        return;
+      }
+      sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (d) {
+        var texto = d.nome || d.endereco || d.id;
+        return '<option value="' + d.id + '">' + texto + '</option>';
+      }).join('');
+    });
+  }
+  Promise.all([
+    carregar('/api/proprietarios', 'proprietario', 'proprietário'),
+    carregar('/api/imoveis', 'imovel', 'imóvel'),
+    carregar('/api/inquilinos', 'inquilino', 'inquilino')
+  ]).catch(function () {
+    document.getElementById('aviso').textContent = 'Backend desligado: rode backend/server.py para gravar no Neon.';
+  });
+
+  document.getElementById('form-contrato').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var statusEl = document.getElementById('status');
+    var dados = {
+      proprietario_id: document.getElementById('proprietario').value,
+      imovel_id: document.getElementById('imovel').value,
+      inquilino_id: document.getElementById('inquilino').value,
+      valor: parseFloat(document.getElementById('valor').value),
+      inicio: document.getElementById('inicio').value,
+      fim: document.getElementById('fim').value,
+      multa_pct: parseFloat(document.getElementById('multa').value) || null,
+      reajuste_regra: document.getElementById('reajuste').value.trim()
+    };
+    fetch(API + '/api/contratos', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados)
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      statusEl.textContent = ' Salvo no Neon (rascunho).';
+      statusEl.className = 'ok';
+      document.getElementById('form-contrato').reset();
+    }).catch(function (err) {
+      statusEl.textContent = ' Não gravou: ' + err.message;
+    });
+  });
+</script>
+</body>
+</html>
