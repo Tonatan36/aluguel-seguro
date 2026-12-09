@@ -18,7 +18,8 @@ Desenho aprovado em 07/12/2026; kickoff do MVP em 08/12/2026.
 - `.env.example` — modelo de variáveis de ambiente (sem segredos reais)
 - `cadastro-imovel.html` — primeira tela, ligada ao Neon pelo backend local
 - `cadastro-inquilino.html` — segunda tela, ligada ao Neon pelo backend local
-- `backend/server.py` — backend local em Flask: `GET /api/proprietarios`, `POST /api/imoveis` (grava em `imoveis` e em `eventos_timeline`), `GET /api/inquilinos`, `POST /api/inquilinos` (grava em `inquilinos` e em `eventos_timeline`). A connection string fica só no `.env` local.
+- `cadastro-contrato.html` — terceira tela, ligada ao Neon pelo backend local (status inicial `rascunho`)
+- `backend/server.py` — backend local em Flask: `GET /api/proprietarios`, `POST /api/imoveis` (grava em `imoveis` e em `eventos_timeline`), `GET /api/inquilinos`, `POST /api/inquilinos` (grava em `inquilinos` e em `eventos_timeline`), `GET /api/contratos`, `POST /api/contratos` (grava em `contratos` e em `eventos_timeline`). A connection string fica só no `.env` local.
 
 ## Primeiro dia (passo a passo)
 
