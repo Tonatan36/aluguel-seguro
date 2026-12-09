@@ -19,9 +19,9 @@
 </head>
 <body>
 <h1>Cadastro de imóvel</h1>
-<p class="aviso">Protótipo da sessão de 09/12/2026: tela visual ligada ao schema do Neon
-(tabela <code>imoveis</code>). Ainda <strong>não salva no banco</strong> — a conexão só entra
-depois que o projeto Neon existir e a connection string estiver no ambiente local.</p>
+<p class="aviso" id="aviso">Ligada ao Neon pelo backend local (<code>backend/server.py</code>).
+A connection string fica só no <code>.env</code> local, nunca nesta página.
+Se o backend estiver desligado, o formulário só mostra a prévia, sem gravar.</p>
 
 <form id="form-imovel">
   <label for="proprietario">Proprietário *</label>
@@ -72,22 +72,58 @@ depois que o projeto Neon existir e a connection string estiver no ambiente loca
 </section>
 
 <script>
-  // Protótipo local: ao salvar, monta o evento de timeline que o backend gravará
-  // em eventos_timeline (tipo 'cadastro') quando o Neon estiver ligado.
-  document.getElementById('form-imovel').addEventListener('submit', function (e) {
-    e.preventDefault();
-    var endereco = document.getElementById('endereco').value.trim();
-    var valor = document.getElementById('valor').value;
-    var lista = document.getElementById('eventos');
+  var API = 'http://127.0.0.1:5000';
+  var lista = document.getElementById('eventos');
+  var statusEl = document.getElementById('status');
+
+  function addEvento(texto) {
     if (lista.firstElementChild && lista.firstElementChild.textContent.indexOf('Nada cadastrado') === 0) {
       lista.innerHTML = '';
     }
     var item = document.createElement('li');
-    item.textContent = 'cadastro — imóvel "' + endereco + '" · R$ ' + valor +
-      ' · ' + new Date().toLocaleString('pt-BR') + ' (prévia, ainda não gravado)';
+    item.textContent = texto;
     lista.prepend(item);
-    document.getElementById('status').textContent = ' Prévia registrada. Aguardando Neon para gravar de verdade.';
-    document.getElementById('status').className = 'ok';
+  }
+
+  // Carrega os proprietários do Neon (precisa de ao menos 1 na tabela proprietarios).
+  fetch(API + '/api/proprietarios').then(function (r) { return r.json(); }).then(function (dados) {
+    var sel = document.getElementById('proprietario');
+    if (!Array.isArray(dados) || !dados.length) {
+      sel.innerHTML = '<option value="">Cadastre um proprietário primeiro (tabela proprietarios)</option>';
+      return;
+    }
+    sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (p) {
+      return '<option value="' + p.id + '">' + p.nome + '</option>';
+    }).join('');
+  }).catch(function () {
+    document.getElementById('aviso').textContent = 'Backend desligado: rode backend/server.py para gravar no Neon. Sem ele, só a prévia aparece.';
+  });
+
+  document.getElementById('form-imovel').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var dados = {
+      proprietario_id: document.getElementById('proprietario').value,
+      endereco: document.getElementById('endereco').value.trim(),
+      cidade: document.getElementById('cidade').value.trim(),
+      uf: document.getElementById('uf').value.trim(),
+      valor_aluguel: parseFloat(document.getElementById('valor').value),
+      quartos: parseInt(document.getElementById('quartos').value || '0', 10) || null,
+      vagas: parseInt(document.getElementById('vagas').value || '0', 10) || null,
+      fotos_url: document.getElementById('fotos').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean)
+    };
+    fetch(API + '/api/imoveis', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados)
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      addEvento('cadastro — imóvel "' + dados.endereco + '" · R$ ' + dados.valor_aluguel.toFixed(2) + ' · gravado no Neon');
+      statusEl.textContent = ' Salvo no Neon.';
+      statusEl.className = 'ok';
+      document.getElementById('form-imovel').reset();
+    }).catch(function (err) {
+      addEvento('prévia (não gravado) — imóvel "' + dados.endereco + '" · R$ ' + dados.valor_aluguel + ' · ' + err.message);
+      statusEl.textContent = ' Não gravou: ' + err.message;
+    });
   });
 </script>
 </body>

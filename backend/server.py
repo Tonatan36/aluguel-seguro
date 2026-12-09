@@ -1,0 +1,127 @@
+"""Aluguel Seguro — backend local do MVP.
+
+Roda só no notebook do Ewerton. A connection string do Neon fica
+apenas no arquivo .env local (ignorado pelo git) — nunca no frontend
+e nunca no chat. Sem DATABASE_URL, o servidor sobe mas os endpoints
+de banco devolvem erro explicando o que falta.
+"""
+import os
+from pathlib import Path
+
+import psycopg2
+import psycopg2.extras
+from dotenv import load_dotenv
+from flask import Flask, jsonify, request, send_from_directory
+from flask_cors import CORS
+
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
+
+app = Flask(__name__, static_folder=str(ROOT), static_url_path="")
+CORS(app)
+
+
+def get_conn():
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if not url:
+        raise RuntimeError("DATABASE_URL não definida no .env local")
+    return psycopg2.connect(url)
+
+
+@app.get("/api/health")
+def health():
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("select 1")
+                cur.fetchone()
+        return jsonify({"ok": True, "banco": "neon"})
+    except Exception as exc:  # noqa: BLE001 - erro vai para a tela, mão na massa
+        return jsonify({"ok": False, "erro": str(exc)}), 500
+
+
+@app.get("/api/proprietarios")
+def listar_proprietarios():
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select id, nome from proprietarios order by nome")
+                return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.get("/api/imoveis")
+def listar_imoveis():
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select id, proprietario_id, endereco, cidade, uf, "
+                    "valor_aluguel, quartos, vagas, disponivel, criado_em "
+                    "from imoveis order by criado_em desc limit 50"
+                )
+                return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/imoveis")
+def criar_imovel():
+    dados = request.get_json(silent=True) or {}
+    proprietario_id = (dados.get("proprietario_id") or "").strip()
+    endereco = (dados.get("endereco") or "").strip()
+    valor = dados.get("valor_aluguel")
+    if not proprietario_id or not endereco or valor in (None, ""):
+        return jsonify({"erro": "Faltam proprietario_id, endereco ou valor_aluguel"}), 400
+    try:
+        valor = float(valor)
+    except (TypeError, ValueError):
+        return jsonify({"erro": "valor_aluguel precisa ser número"}), 400
+
+    fotos = dados.get("fotos_url") or []
+    if isinstance(fotos, str):
+        fotos = [f.strip() for f in fotos.splitlines() if f.strip()]
+
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "insert into imoveis "
+                    "(proprietario_id, endereco, cidade, uf, valor_aluguel, "
+                    " quartos, vagas, fotos_url) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
+                    (
+                        proprietario_id,
+                        endereco,
+                        dados.get("cidade") or None,
+                        (dados.get("uf") or "").upper() or None,
+                        valor,
+                        dados.get("quartos") or None,
+                        dados.get("vagas") or None,
+                        fotos or None,
+                    ),
+                )
+                imovel = cur.fetchone()
+                cur.execute(
+                    "insert into eventos_timeline "
+                    "(imovel_id, tipo, descricao, ator) values (%s, 'cadastro', %s, 'app')",
+                    (
+                        imovel["id"],
+                        f"Imóvel cadastrado: {endereco} — R$ {valor:.2f}",
+                    ),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "id": str(imovel["id"])}), 201
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.get("/")
+def index():
+    return send_from_directory(str(ROOT), "cadastro-imovel.html")
+
+
+if __name__ == "__main__":
+    # Porta 5000, só na máquina local.
+    app.run(host="127.0.0.1", port=5000, debug=True)

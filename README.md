@@ -16,6 +16,8 @@ Desenho aprovado em 07/12/2026; kickoff do MVP em 08/12/2026.
 
 - `schema.sql` — 7 tabelas do MVP: `proprietarios`, `imoveis`, `inquilinos`, `contratos`, `pagamentos`, `vistorias`, `eventos_timeline`. Rodar no SQL Editor do Neon após criar o projeto.
 - `.env.example` — modelo de variáveis de ambiente (sem segredos reais)
+- `cadastro-imovel.html` — primeira tela, ligada ao Neon pelo backend local
+- `backend/server.py` — backend local em Flask: `GET /api/proprietarios`, `POST /api/imoveis` (grava em `imoveis` e em `eventos_timeline`). A connection string fica só no `.env` local.
 
 ## Primeiro dia (passo a passo)
 
@@ -24,6 +26,23 @@ Desenho aprovado em 07/12/2026; kickoff do MVP em 08/12/2026.
 3. Guardar a connection string só em `.env` local (ignorado pelo git) — nunca no frontend público nem em print.
 4. Telas mínimas: cadastro de proprietário, imóvel e inquilino, cada um gravando evento em `eventos_timeline`.
 5. Contrato + cobrança só em teste (sandbox Asaas, split via walletId) antes de qualquer valor real.
+
+## Ligar a tela ao Neon (no notebook)
+
+Não mande a connection string no chat. Ela fica só no `.env` local:
+
+1. No Neon, copie a connection string do projeto `aluguel-seguro`.
+2. Na pasta do repo, copie `.env.example` para `.env` e cole a string em `DATABASE_URL=`.
+3. Cadastre ao menos 1 proprietário no SQL Editor do Neon, ex.:
+   `insert into proprietarios (nome, email) values ('Ewerton Natan', 'ewertonataneloa@gmail.com');`
+4. Instale e rode o backend:
+   ```
+   cd backend
+   pip install -r requirements.txt
+   python3 server.py
+   ```
+5. Abra http://127.0.0.1:5000/ e cadastre o imóvel. O backend grava em `imoveis` e em `eventos_timeline`.
+6. Confira no Neon: `select * from imoveis;` e `select * from eventos_timeline;`
 
 ## O que NÃO fazer no MVP
 
