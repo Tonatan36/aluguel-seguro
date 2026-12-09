@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Pagamentos e Linha do Tempo</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1, h2 { font-size: 1.3rem; }
+  .aviso { background: #eef4ff; border: 1px solid #9db8e8; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: .95rem; }
+  input, select { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  .linha { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  button { margin-top: 1rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .6rem 1.1rem; font-size: 1rem; cursor: pointer; }
+  button.pagar { background: #177245; padding: .4rem .8rem; font-size: .9rem; }
+  ul { padding-left: 1.2rem; }
+  li { margin-bottom: .5rem; }
+  nav { margin-top: 2rem; font-size: .95rem; }
+  .ok { color: #177245; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Pagamentos</h1>
+<p class="aviso" id="aviso">Cobrança de teste, sem dinheiro real. O Asaas em sandbox entra depois; aqui o pagamento é só registrado no Neon.</p>
+
+<form id="form-pagamento">
+  <label for="contrato">Contrato *</label>
+  <select id="contrato" required><option value="">Carregando...</option></select>
+
+  <div class="linha">
+    <div>
+      <label for="vencimento">Vencimento *</label>
+      <input id="vencimento" type="date" required>
+    </div>
+    <div>
+      <label for="valor">Valor (R$) *</label>
+      <input id="valor" type="number" min="0" step="0.01" required>
+    </div>
+  </div>
+
+  <label for="meio">Meio</label>
+  <select id="meio">
+    <option value="pix">Pix</option>
+    <option value="boleto">Boleto</option>
+    <option value="cartao">Cartão</option>
+  </select>
+
+  <button type="submit">Criar cobrança</button>
+  <span id="status" role="status"></span>
+</form>
+
+<h2>Cobranças</h2>
+<ul id="pagamentos"><li>Carregando...</li></ul>
+
+<h2>Linha do tempo</h2>
+<ul id="timeline"><li>Carregando...</li></ul>
+
+<nav><a href="/">← Cadastro de imóvel</a> · <a href="/cadastro-contrato.html">Cadastro de contrato →</a></nav>
+
+<script>
+  var API = 'http://127.0.0.1:5000';
+  function carregarPagamentos() {
+    fetch(API + '/api/pagamentos').then(function (r) { return r.json(); }).then(function (dados) {
+      var ul = document.getElementById('pagamentos');
+      if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhuma cobrança ainda.</li>'; return; }
+      ul.innerHTML = dados.map(function (p) {
+        var btn = p.status === 'pago' ? 'Pago' : '<button class="pagar" data-id="' + p.id + '">Marcar como pago</button>';
+        return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + ' ' + btn + '</li>';
+      }).join('');
+      ul.querySelectorAll('button.pagar').forEach(function (b) {
+        b.addEventListener('click', function () {
+          fetch(API + '/api/pagamentos/' + b.dataset.id + '/pagar', { method: 'POST' }).then(function () { carregarPagamentos(); carregarTimeline(); });
+        });
+      });
+    });
+  }
+  function carregarTimeline() {
+    fetch(API + '/api/timeline').then(function (r) { return r.json(); }).then(function (dados) {
+      var ul = document.getElementById('timeline');
+      if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nada registrado ainda.</li>'; return; }
+      ul.innerHTML = dados.map(function (e) { return '<li>' + e.tipo + ' — ' + e.descricao + '</li>'; }).join('');
+    });
+  }
+  fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
+    var sel = document.getElementById('contrato');
+    if (!Array.isArray(dados) || !dados.length) { sel.innerHTML = '<option value="">Nenhum contrato cadastrado ainda</option>'; return; }
+    sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
+      return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+    }).join('');
+  }).catch(function () {
+    document.getElementById('aviso').textContent = 'Backend desligado: rode backend/server.py para gravar no Neon.';
+  });
+  carregarPagamentos();
+  carregarTimeline();
+
+  document.getElementById('form-pagamento').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var statusEl = document.getElementById('status');
+    var dados = {
+      contrato_id: document.getElementById('contrato').value,
+      vencimento: document.getElementById('vencimento').value,
+      valor: parseFloat(document.getElementById('valor').value),
+      meio: document.getElementById('meio').value
+    };
+    fetch(API + '/api/pagamentos', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados)
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      statusEl.textContent = ' Cobrança criada no Neon.';
+      statusEl.className = 'ok';
+      carregarPagamentos(); carregarTimeline();
+    }).catch(function (err) {
+      statusEl.textContent = ' Não gravou: ' + err.message;
+    });
+  });
+</script>
+</body>
+</html>

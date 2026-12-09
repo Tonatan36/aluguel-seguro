@@ -251,6 +251,105 @@ def criar_contrato():
         return jsonify({"erro": str(exc)}), 500
 
 
+@app.get("/api/pagamentos")
+def listar_pagamentos():
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select id, contrato_id, vencimento, valor, meio, "
+                    "asaas_charge_id, status, pago_em, criado_em from pagamentos "
+                    "order by vencimento asc limit 100"
+                )
+                return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/pagamentos")
+def criar_pagamento():
+    dados = request.get_json(silent=True) or {}
+    contrato_id = (dados.get("contrato_id") or "").strip()
+    vencimento = (dados.get("vencimento") or "").strip()
+    valor = dados.get("valor")
+    if not contrato_id or not vencimento or valor in (None, ""):
+        return jsonify({"erro": "Faltam contrato_id, vencimento ou valor"}), 400
+    try:
+        valor = float(valor)
+    except (TypeError, ValueError):
+        return jsonify({"erro": "valor precisa ser número"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "insert into pagamentos "
+                    "(contrato_id, vencimento, valor, meio) "
+                    "values (%s, %s, %s, %s) returning id, criado_em",
+                    (
+                        contrato_id,
+                        vencimento,
+                        valor,
+                        dados.get("meio") or None,
+                    ),
+                )
+                pagamento = cur.fetchone()
+                cur.execute(
+                    "insert into eventos_timeline "
+                    "(contrato_id, tipo, descricao, ator) "
+                    "values (%s, 'cadastro', %s, 'app')",
+                    (
+                        contrato_id,
+                        f"Cobrança criada: R$ {valor:.2f} vencimento {vencimento}",
+                    ),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "id": str(pagamento["id"])}), 201
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/pagamentos/<pagamento_id>/pagar")
+def pagar_pagamento(pagamento_id):
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "update pagamentos set status='pago', pago_em=now() "
+                    "where id=%s returning id, contrato_id, valor",
+                    (pagamento_id,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return jsonify({"erro": "Pagamento não encontrado"}), 404
+                cur.execute(
+                    "insert into eventos_timeline "
+                    "(contrato_id, tipo, descricao, ator) "
+                    "values (%s, 'pagamento', %s, 'app')",
+                    (
+                        row["contrato_id"],
+                        f"Pagamento recebido: R$ {float(row['valor']):.2f}",
+                    ),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "id": str(row["id"])})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.get("/api/timeline")
+def listar_timeline():
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select id, tipo, descricao, ator, criado_em "
+                    "from eventos_timeline order by criado_em desc limit 50"
+                )
+                return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
 @app.get("/")
 def index():
     return send_from_directory(str(ROOT), "cadastro-imovel.html")
