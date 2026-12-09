@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Vistoria</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1, h2 { font-size: 1.3rem; }
+  .aviso { background: #eef4ff; border: 1px solid #9db8e8; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: .95rem; }
+  input, select, textarea { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  button { margin-top: 1.5rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
+  ul { padding-left: 1.2rem; }
+  li { margin-bottom: .5rem; }
+  nav { margin-top: 2rem; font-size: .95rem; }
+  .ok { color: #177245; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Vistoria</h1>
+<p class="aviso" id="aviso">Vistoria de entrada ou de saída, ligada ao contrato. As fotos entram como URLs por enquanto; upload de foto fica para depois.</p>
+
+<form id="form-vistoria">
+  <label for="contrato">Contrato *</label>
+  <select id="contrato" required><option value="">Carregando...</option></select>
+
+  <label for="tipo">Tipo *</label>
+  <select id="tipo" required>
+    <option value="entrada">Entrada</option>
+    <option value="saida">Saída</option>
+  </select>
+
+  <label for="realizada">Data da vistoria</label>
+  <input id="realizada" type="date">
+
+  <label for="fotos">Fotos (URLs, uma por linha)</label>
+  <textarea id="fotos" rows="3"></textarea>
+
+  <label for="obs">Observações</label>
+  <textarea id="obs" rows="3" placeholder="Estado do imóvel, itens, avarias..."></textarea>
+
+  <button type="submit">Salvar vistoria</button>
+  <span id="status" role="status"></span>
+</form>
+
+<h2>Vistorias registradas</h2>
+<ul id="vistorias"><li>Carregando...</li></ul>
+
+<nav><a href="/">← Cadastro de imóvel</a> · <a href="/pagamentos.html">Pagamentos →</a></nav>
+
+<script>
+  var API = 'http://127.0.0.1:5000';
+  function carregarVistorias() {
+    fetch(API + '/api/vistorias').then(function (r) { return r.json(); }).then(function (dados) {
+      var ul = document.getElementById('vistorias');
+      if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhuma vistoria ainda.</li>'; return; }
+      ul.innerHTML = dados.map(function (v) {
+        return '<li>Vistoria de ' + v.tipo + ' · ' + (v.observacoes || 'sem observações') + '</li>';
+      }).join('');
+    });
+  }
+  fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
+    var sel = document.getElementById('contrato');
+    if (!Array.isArray(dados) || !dados.length) { sel.innerHTML = '<option value="">Nenhum contrato cadastrado ainda</option>'; return; }
+    sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
+      return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+    }).join('');
+  }).catch(function () {
+    document.getElementById('aviso').textContent = 'Backend desligado: rode backend/server.py para gravar no Neon.';
+  });
+  carregarVistorias();
+
+  document.getElementById('form-vistoria').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var statusEl = document.getElementById('status');
+    var dados = {
+      contrato_id: document.getElementById('contrato').value,
+      tipo: document.getElementById('tipo').value,
+      realizada_em: document.getElementById('realizada').value || null,
+      fotos_url: document.getElementById('fotos').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean),
+      observacoes: document.getElementById('obs').value.trim()
+    };
+    fetch(API + '/api/vistorias', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados)
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      statusEl.textContent = ' Vistoria salva no Neon.';
+      statusEl.className = 'ok';
+      carregarVistorias();
+    }).catch(function (err) {
+      statusEl.textContent = ' Não gravou: ' + err.message;
+    });
+  });
+</script>
+</body>
+</html>

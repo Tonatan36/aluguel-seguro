@@ -350,6 +350,59 @@ def listar_timeline():
         return jsonify({"erro": str(exc)}), 500
 
 
+@app.get("/api/vistorias")
+def listar_vistorias():
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select id, contrato_id, tipo, fotos_url, observacoes, "
+                    "realizada_em, criada_em from vistorias "
+                    "order by criada_em desc limit 50"
+                )
+                return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/vistorias")
+def criar_vistoria():
+    dados = request.get_json(silent=True) or {}
+    contrato_id = (dados.get("contrato_id") or "").strip()
+    tipo = (dados.get("tipo") or "").strip()
+    if not contrato_id or tipo not in ("entrada", "saida"):
+        return jsonify({"erro": "Faltam contrato_id ou tipo entrada/saida"}), 400
+    fotos = dados.get("fotos_url") or []
+    if isinstance(fotos, str):
+        fotos = [f.strip() for f in fotos.splitlines() if f.strip()]
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "insert into vistorias "
+                    "(contrato_id, tipo, fotos_url, observacoes, realizada_em) "
+                    "values (%s, %s, %s, %s, %s) returning id, criada_em",
+                    (
+                        contrato_id,
+                        tipo,
+                        fotos or None,
+                        dados.get("observacoes") or None,
+                        dados.get("realizada_em") or None,
+                    ),
+                )
+                vistoria = cur.fetchone()
+                cur.execute(
+                    "insert into eventos_timeline "
+                    "(contrato_id, tipo, descricao, ator) "
+                    "values (%s, 'vistoria', %s, 'app')",
+                    (contrato_id, f"Vistoria de {tipo} registrada"),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "id": str(vistoria["id"])}), 201
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
 @app.get("/")
 def index():
     return send_from_directory(str(ROOT), "cadastro-imovel.html")
