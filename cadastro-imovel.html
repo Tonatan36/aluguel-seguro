@@ -23,14 +23,13 @@
 <header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu"><a href="/">Painel</a><a href="/cadastro-imovel.html">Imóveis</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><a href="/vistoria.html">Vistoria</a></nav></header>
 
 <h1>Cadastro de imóvel</h1>
-<p class="aviso" id="aviso">Ligada ao Neon pelo backend local (<code>backend/server.py</code>).
-A connection string fica só no <code>.env</code> local, nunca nesta página.
-Se o backend estiver desligado, o formulário só mostra a prévia, sem gravar.</p>
+<p class="aviso" id="aviso">Seus dados ficam salvos com segurança.
+</p>
 
 <form id="form-imovel">
   <label for="proprietario">Proprietário *</label>
   <select id="proprietario" name="proprietario_id" required>
-    <option value="">Selecione (vem de proprietarios após o Neon)</option>
+    <option value="">Selecione</option>
   </select>
 
   <label for="endereco">Endereço *</label>
@@ -106,7 +105,7 @@ Se o backend estiver desligado, o formulário só mostra a prévia, sem gravar.<
     lista.prepend(item);
   }
 
-  // Carrega os proprietários do Neon (precisa de ao menos 1 na tabela proprietarios).
+  // Carrega os proprietários cadastrados.
   fetch(API + '/api/proprietarios').then(function (r) { return r.json(); }).then(function (dados) {
     var sel = document.getElementById('proprietario');
     if (!Array.isArray(dados) || !dados.length) {
@@ -117,7 +116,7 @@ Se o backend estiver desligado, o formulário só mostra a prévia, sem gravar.<
       return '<option value="' + p.id + '">' + p.nome + '</option>';
     }).join('');
   }).catch(function () {
-    document.getElementById('aviso').textContent = 'Backend desligado: rode backend/server.py para gravar no Neon. Sem ele, só a prévia aparece.';
+    document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';
   });
 
   document.getElementById('form-imovel').addEventListener('submit', function (e) {
@@ -137,8 +136,8 @@ Se o backend estiver desligado, o formulário só mostra a prévia, sem gravar.<
       body: JSON.stringify(dados)
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
-      addEvento('cadastro — imóvel "' + dados.endereco + '" · R$ ' + dados.valor_aluguel.toFixed(2) + ' · gravado no Neon');
-      statusEl.textContent = ' Salvo no Neon.';
+      addEvento('cadastro — imóvel "' + dados.endereco + '" · R$ ' + dados.valor_aluguel.toFixed(2) + ' · salvo');
+      statusEl.textContent = ' Salvo com sucesso.';
       statusEl.className = 'ok';
       document.getElementById('form-imovel').reset();
     }).catch(function (err) {

@@ -22,8 +22,7 @@
 <header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu"><a href="/">Painel</a><a href="/cadastro-imovel.html">Imóveis</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><a href="/vistoria.html">Vistoria</a></nav></header>
 
 <h1>Cadastro de inquilino</h1>
-<p class="aviso" id="aviso">Ligada ao Neon pelo backend local (<code>backend/server.py</code>).
-A connection string fica só no <code>.env</code> local, nunca nesta página.</p>
+<p class="aviso" id="aviso">Seus dados ficam salvos com segurança.</p>
 
 <form id="form-inquilino">
   <label for="nome">Nome completo *</label>
@@ -87,9 +86,9 @@ A connection string fica só no <code>.env</code> local, nunca nesta página.</p
 <script>
   var API = ''; // mesma origem: funciona no notebook e no deploy
   fetch(API + '/api/health').then(function (r) { return r.json(); }).then(function (j) {
-    if (!j.ok) document.getElementById('aviso').textContent = 'Backend sem conexão com o Neon: ' + (j.erro || '');
+    if (!j.ok) document.getElementById('aviso').textContent = 'Não foi possível conectar: ' + (j.erro || '');
   }).catch(function () {
-    document.getElementById('aviso').textContent = 'Backend desligado: rode backend/server.py para gravar no Neon.';
+    document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';
   });
 
   document.getElementById('form-inquilino').addEventListener('submit', function (e) {
@@ -109,7 +108,7 @@ A connection string fica só no <code>.env</code> local, nunca nesta página.</p
       body: JSON.stringify(dados)
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
-      statusEl.textContent = ' Salvo no Neon.';
+      statusEl.textContent = ' Salvo com sucesso.';
       statusEl.className = 'ok';
       document.getElementById('form-inquilino').reset();
     }).catch(function (err) {

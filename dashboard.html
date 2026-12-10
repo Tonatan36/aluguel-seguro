@@ -51,7 +51,7 @@
       ? d.contratos_vencendo.map(function (x) { return '<li>Contrato termina em ' + x.fim + '</li>'; }).join('')
       : '<li>Nenhum contrato vencendo nos próximos 30 dias.</li>';
   }).catch(function (err) {
-    document.getElementById('aviso').textContent = 'Backend desligado ou sem conexão com o Neon: ' + err.message;
+    document.getElementById('aviso').textContent = 'Não foi possível conectar: ' + err.message;
   });
   fetch(API + '/api/timeline').then(function (r) { return r.json(); }).then(function (dados) {
     var ul = document.getElementById('timeline');

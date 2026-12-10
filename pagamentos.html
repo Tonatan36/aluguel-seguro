@@ -73,7 +73,7 @@
       if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhuma cobrança ainda.</li>'; return; }
       ul.innerHTML = dados.map(function (p) {
         var btn = p.status === 'pago' ? 'Pago' : '<button class="pagar" data-id="' + p.id + '">Confirmar recebimento</button>';
-        var asaas = p.asaas_charge_id ? ' · Asaas: ' + p.asaas_charge_id : '';
+        var asaas = '';
         var txid = p.txid ? ' · txid ' + p.txid + ' <button class="ver-pix" data-id="' + p.id + '">Ver Pix</button>' : '';
         var comp = p.comprovante_hash ? ' · Comprovante: ' + p.comprovante_hash.slice(0, 12) + '...' : ' <input type="file" class="comp" data-id="' + p.id + '">';
         return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + asaas + txid + comp + ' ' + btn + '</li>';
@@ -124,7 +124,7 @@
       return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
     }).join('');
   }).catch(function () {
-    document.getElementById('aviso').textContent = 'Backend desligado: rode backend/server.py para gravar no Neon.';
+    document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';
   });
   carregarPagamentos();
   carregarTimeline();
@@ -153,7 +153,7 @@
         statusEl.textContent = ' Pix direto gerado para o proprietário.';
       } else {
         var link = res.j.asaas && res.j.asaas.invoiceUrl ? ' Link da cobrança: ' + res.j.asaas.invoiceUrl : '';
-        statusEl.textContent = ' Cobrança criada no Neon.' + (res.j.asaas ? ' Asaas sandbox: ' + res.j.asaas.id + '.' : ' Sem chave Pix do proprietário, só no Neon.') + link;
+        statusEl.textContent = ' Cobrança criada.' + (res.j.asaas ? ' Link de pagamento gerado.' : ' Sem chave Pix do proprietário cadastrada.') + link;
       }
       statusEl.className = 'ok';
       carregarPagamentos(); carregarTimeline();

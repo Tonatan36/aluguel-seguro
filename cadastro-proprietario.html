@@ -87,7 +87,7 @@
       })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
-      statusEl.textContent = ' Proprietário salvo no Neon.';
+      statusEl.textContent = ' Proprietário salvo com sucesso.';
       statusEl.className = 'ok';
       carregar();
     }).catch(function (err) { statusEl.textContent = ' Não gravou: ' + err.message; });

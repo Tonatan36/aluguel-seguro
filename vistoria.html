@@ -75,7 +75,7 @@
       return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
     }).join('');
   }).catch(function () {
-    document.getElementById('aviso').textContent = 'Backend desligado: rode backend/server.py para gravar no Neon.';
+    document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';
   });
   carregarVistorias();
 
@@ -99,12 +99,12 @@
         var fd = new FormData();
         for (var i = 0; i < arqs.length; i++) fd.append('fotos', arqs[i]);
         return fetch(API + '/api/vistorias/' + res.j.id + '/fotos', { method: 'POST', body: fd }).then(function () {
-          statusEl.textContent = ' Vistoria salva no Neon, com fotos.';
+          statusEl.textContent = ' Vistoria salva com fotos.';
           statusEl.className = 'ok';
           carregarVistorias();
         });
       }
-      statusEl.textContent = ' Vistoria salva no Neon.';
+      statusEl.textContent = ' Vistoria salva com sucesso.';
       statusEl.className = 'ok';
       carregarVistorias();
     }).catch(function (err) {
