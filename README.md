@@ -8,8 +8,9 @@ Desenho aprovado em 07/12/2026; kickoff do MVP em 08/12/2026.
 
 - Frontend/backend simples: HTML/CSS/JS (sem servidor pesado local)
 - Banco: Neon (Postgres grátis) — projeto separado do Supabase do CRM Aço Forte e do Casal Finanças
-- Cobrança: Asaas em teste (Pix/boleto R$ 2,15; cartão à vista R$ 0,49 + 2,99%; sem mensalidade — conferir em 05/12/2026, reconferir no checkout)
-- Split para o proprietário via `walletId` (ex.: 95% proprietário / 5% plataforma sobre o valor líquido)
+- Cobrança (principal no MVP): Pix direto para o proprietário — backend gera o BR Code / Pix Copia e Cola com a chave Pix do proprietário, sem gateway e sem taxa; o dinheiro cai direto na conta dele. Confirmação manual pelo proprietário após o comprovante (hash SHA-256 guardado, evento `pagamento_confirmado` na timeline).
+- Cobrança (opcional): Asaas em sandbox, só quando `ASAAS_API_KEY` está no `.env` e o proprietário não tem chave Pix — Pix/boleto R$ 2,15; cartão à vista R$ 0,49 + 2,99%; sem mensalidade (05/12/2026, reconferir no checkout). Split 95/5 via `walletId` só com `ASAAS_WALLET_ID`.
+- Monetização: mensalidade fixa do proprietário (ex.: R$ 29,90 ou R$ 39,90/mês), não % sobre o aluguel — o dinheiro não passa pela plataforma.
 - Assinatura: PDF gerado pelo app, assinatura no gov.br, PDF assinado guardado com código de validação
 
 ## Arquivos

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Cadastro de proprietário</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1 { font-size: 1.3rem; }
+  .aviso { background: #eef4ff; border: 1px solid #9db8e8; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: .95rem; }
+  input { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  button { margin-top: 1.5rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
+  ul { padding-left: 1.2rem; }
+  li { margin-bottom: .5rem; }
+  nav { margin-top: 2rem; font-size: .95rem; }
+  .ok { color: #177245; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Cadastro de proprietário</h1>
+<p class="aviso">A chave Pix é o coração do Pix direto: o dinheiro do aluguel cai direto na conta do proprietário, sem gateway e sem taxa. Guarde a cidade, que vai no QR Code do Pix.</p>
+
+<form id="form-proprietario">
+  <label for="nome">Nome *</label>
+  <input id="nome" required>
+  <label for="email">E-mail *</label>
+  <input id="email" type="email" required>
+  <label for="telefone">Telefone</label>
+  <input id="telefone">
+  <label for="cpf">CPF/CNPJ</label>
+  <input id="cpf">
+  <label for="chave">Chave Pix * (CPF, e-mail, telefone ou aleatória)</label>
+  <input id="chave" required>
+  <label for="cidade">Cidade *</label>
+  <input id="cidade" value="João Pessoa" required>
+  <button type="submit">Salvar proprietário</button>
+  <span id="status" role="status"></span>
+</form>
+
+<h2>Proprietários</h2>
+<ul id="proprietarios"><li>Carregando...</li></ul>
+<nav><a href="/">← Painel</a> · <a href="/cadastro-imovel.html">Cadastro de imóvel →</a></nav>
+
+<script>
+  var API = 'http://127.0.0.1:5000';
+  function carregar() {
+    fetch(API + '/api/proprietarios').then(function (r) { return r.json(); }).then(function (dados) {
+      var ul = document.getElementById('proprietarios');
+      ul.innerHTML = Array.isArray(dados) && dados.length
+        ? dados.map(function (p) { return '<li>' + p.nome + ' · ' + p.email + ' · Pix: ' + (p.chave_pix || 'sem chave') + '</li>'; }).join('')
+        : '<li>Nenhum proprietário ainda.</li>';
+    });
+  }
+  carregar();
+  document.getElementById('form-proprietario').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var statusEl = document.getElementById('status');
+    fetch(API + '/api/proprietarios', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nome: document.getElementById('nome').value,
+        email: document.getElementById('email').value,
+        telefone: document.getElementById('telefone').value,
+        cpf_cnpj: document.getElementById('cpf').value,
+        chave_pix: document.getElementById('chave').value,
+        cidade: document.getElementById('cidade').value
+      })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      statusEl.textContent = ' Proprietário salvo no Neon.';
+      statusEl.className = 'ok';
+      carregar();
+    }).catch(function (err) { statusEl.textContent = ' Não gravou: ' + err.message; });
+  });
+</script>
+</body>
+</html>

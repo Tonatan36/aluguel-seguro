@@ -10,7 +10,9 @@ create table if not exists proprietarios (
   email text not null unique,
   telefone text,
   cpf_cnpj text,
-  asaas_wallet_id text,
+  chave_pix text, -- chave Pix do proprietário: CPF, e-mail, telefone ou aleatória
+  cidade text, -- cidade do recebedor, usada no BR Code do Pix
+  asaas_wallet_id text, -- opcional, só se usar Asaas com split
   criado_em timestamptz not null default now()
 );
 
@@ -63,7 +65,10 @@ create table if not exists pagamentos (
   vencimento date not null,
   valor numeric(12,2) not null,
   meio text, -- pix | boleto | cartao
-  asaas_charge_id text,
+  asaas_charge_id text, -- opcional, só se usar Asaas
+  txid text unique, -- identificador Pix direto, ex.: ALUGUEL20261267977E3D
+  comprovante_hash text, -- SHA-256 do comprovante enviado
+  comprovante_nome text,
   status text not null default 'pendente', -- pendente | pago | atrasado | cancelado
   pago_em timestamptz,
   split_proprietario_pct numeric(5,2) default 95,

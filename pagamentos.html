@@ -21,7 +21,8 @@
 </head>
 <body>
 <h1>Pagamentos</h1>
-<p class="aviso" id="aviso">Cobrança de teste no Asaas sandbox, sem dinheiro real. Sem a chave de teste no .env, a cobrança é só registrada no Neon.</p>
+<p class="aviso" id="aviso">Pix direto: o dinheiro vai direto para a chave Pix do proprietário, sem gateway e sem taxa. O proprietário confirma o recebimento depois do comprovante.</p>
+<p id="pix-box" style="display:none; background:#eef7f0; border:1px solid #9dc8a8; border-radius:8px; padding:.75rem 1rem; font-size:.9rem; word-break:break-all;"></p>
 
 <form id="form-pagamento">
   <label for="contrato">Contrato *</label>
@@ -64,13 +65,31 @@
       var ul = document.getElementById('pagamentos');
       if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhuma cobrança ainda.</li>'; return; }
       ul.innerHTML = dados.map(function (p) {
-        var btn = p.status === 'pago' ? 'Pago' : '<button class="pagar" data-id="' + p.id + '">Marcar como pago</button>';
+        var btn = p.status === 'pago' ? 'Pago' : '<button class="pagar" data-id="' + p.id + '">Confirmar recebimento</button>';
         var asaas = p.asaas_charge_id ? ' · Asaas: ' + p.asaas_charge_id : '';
-        return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + asaas + ' ' + btn + '</li>';
+        var txid = p.txid ? ' · txid ' + p.txid + ' <button class="ver-pix" data-id="' + p.id + '">Ver Pix</button>' : '';
+        var comp = p.comprovante_hash ? ' · Comprovante: ' + p.comprovante_hash.slice(0, 12) + '...' : ' <input type="file" class="comp" data-id="' + p.id + '">';
+        return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + asaas + txid + comp + ' ' + btn + '</li>';
       }).join('');
       ul.querySelectorAll('button.pagar').forEach(function (b) {
         b.addEventListener('click', function () {
           fetch(API + '/api/pagamentos/' + b.dataset.id + '/pagar', { method: 'POST' }).then(function () { carregarPagamentos(); carregarTimeline(); });
+        });
+      });
+      ul.querySelectorAll('button.ver-pix').forEach(function (b) {
+        b.addEventListener('click', function () {
+          fetch(API + '/api/pagamentos/' + b.dataset.id + '/pix').then(function (r) { return r.json(); }).then(function (j) {
+            var box = document.getElementById('pix-box');
+            box.style.display = 'block';
+            box.textContent = 'Pix Copia e Cola (txid ' + j.txid + '): ' + j.copia_e_cola;
+          });
+        });
+      });
+      ul.querySelectorAll('input.comp').forEach(function (inp) {
+        inp.addEventListener('change', function () {
+          var fd = new FormData();
+          fd.append('comprovante', inp.files[0]);
+          fetch(API + '/api/pagamentos/' + inp.dataset.id + '/comprovante', { method: 'POST', body: fd }).then(function () { carregarPagamentos(); carregarTimeline(); });
         });
       });
     });
@@ -108,9 +127,15 @@
       body: JSON.stringify(dados)
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
-      var link = res.j.asaas && res.j.asaas.invoiceUrl ? ' Link da cobrança: ' + res.j.asaas.invoiceUrl : '';
-      var pix = res.j.asaas && res.j.asaas.pix_payload ? ' Código Pix (copia e cola): ' + res.j.asaas.pix_payload : '';
-      statusEl.textContent = ' Cobrança criada no Neon.' + (res.j.asaas ? ' Asaas sandbox: ' + res.j.asaas.id + '.' : ' Sem chave Asaas no .env, só no Neon.') + link + pix;
+      var box = document.getElementById('pix-box');
+      if (res.j.pix_direto) {
+        box.style.display = 'block';
+        box.textContent = 'Pix Copia e Cola (txid ' + res.j.pix_direto.txid + '): ' + res.j.pix_direto.copia_e_cola;
+        statusEl.textContent = ' Pix direto gerado para o proprietário.';
+      } else {
+        var link = res.j.asaas && res.j.asaas.invoiceUrl ? ' Link da cobrança: ' + res.j.asaas.invoiceUrl : '';
+        statusEl.textContent = ' Cobrança criada no Neon.' + (res.j.asaas ? ' Asaas sandbox: ' + res.j.asaas.id + '.' : ' Sem chave Pix do proprietário, só no Neon.') + link;
+      }
       statusEl.className = 'ok';
       carregarPagamentos(); carregarTimeline();
     }).catch(function (err) {

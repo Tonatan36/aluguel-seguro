@@ -5,6 +5,7 @@ apenas no arquivo .env local (ignorado pelo git) — nunca no frontend
 e nunca no chat. Sem DATABASE_URL, o servidor sobe mas os endpoints
 de banco devolvem erro explicando o que falta.
 """
+import hashlib
 import os
 from pathlib import Path
 
@@ -13,9 +14,11 @@ import psycopg2.extras
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
+from werkzeug.utils import secure_filename
 
 from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca
 from pdf_contrato import gerar_pdf_contrato
+from pix import gerar_copia_e_cola, gerar_txid
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -48,8 +51,46 @@ def listar_proprietarios():
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("select id, nome from proprietarios order by nome")
+                cur.execute(
+                    "select id, nome, email, telefone, chave_pix, cidade "
+                    "from proprietarios order by nome"
+                )
                 return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/proprietarios")
+def criar_proprietario():
+    dados = request.get_json(silent=True) or {}
+    nome = (dados.get("nome") or "").strip()
+    email = (dados.get("email") or "").strip()
+    if not nome or not email:
+        return jsonify({"erro": "Faltam nome ou email do proprietário"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "insert into proprietarios "
+                    "(nome, email, telefone, cpf_cnpj, chave_pix, cidade) "
+                    "values (%s, %s, %s, %s, %s, %s) returning id",
+                    (
+                        nome,
+                        email,
+                        dados.get("telefone") or None,
+                        dados.get("cpf_cnpj") or None,
+                        (dados.get("chave_pix") or "").strip() or None,
+                        dados.get("cidade") or None,
+                    ),
+                )
+                proprietario = cur.fetchone()
+                cur.execute(
+                    "insert into eventos_timeline "
+                    "(tipo, descricao, ator) values ('cadastro', %s, 'app')",
+                    (f"Proprietário cadastrado: {nome}",),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "id": str(proprietario["id"])}), 201
     except Exception as exc:  # noqa: BLE001
         return jsonify({"erro": str(exc)}), 500
 
@@ -261,7 +302,8 @@ def listar_pagamentos():
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
                     "select id, contrato_id, vencimento, valor, meio, "
-                    "asaas_charge_id, status, pago_em, criado_em from pagamentos "
+                    "asaas_charge_id, txid, comprovante_hash, comprovante_nome, "
+                    "status, pago_em, criado_em from pagamentos "
                     "order by vencimento asc limit 100"
                 )
                 return jsonify(cur.fetchall())
@@ -297,15 +339,58 @@ def criar_pagamento():
                 )
                 contrato = cur.fetchone()
                 inquilino = {}
+                proprietario = {}
+                imovel = {}
                 if contrato:
                     cur.execute(
                         "select * from inquilinos where id=%s",
                         (contrato["inquilino_id"],),
                     )
                     inquilino = cur.fetchone() or {}
+                    cur.execute(
+                        "select * from proprietarios where id=%s",
+                        (contrato["proprietario_id"],),
+                    )
+                    proprietario = cur.fetchone() or {}
+                    cur.execute(
+                        "select * from imoveis where id=%s",
+                        (contrato["imovel_id"],),
+                    )
+                    imovel = cur.fetchone() or {}
             conn.commit()
 
-        # Asaas sandbox: só quando a chave de teste está no .env local.
+        # Pix direto (prioridade do MVP): chave Pix do proprietário,
+        # BR Code gerado no backend, dinheiro direto para ele.
+        pix_direto = None
+        chave_pix = (proprietario.get("chave_pix") or "").strip()
+        if meio == "pix" and chave_pix:
+            txid = gerar_txid(str(pagamento["id"]), vencimento)
+            cidade = proprietario.get("cidade") or imovel.get("cidade") or "Joao Pessoa"
+            copia_e_cola = gerar_copia_e_cola(
+                chave_pix, proprietario.get("nome"), cidade, valor, txid
+            )
+            pix_direto = {"txid": txid, "copia_e_cola": copia_e_cola}
+            with get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "update pagamentos set txid=%s where id=%s",
+                        (txid, pagamento["id"]),
+                    )
+                    cur.execute(
+                        "insert into eventos_timeline "
+                        "(contrato_id, tipo, descricao, ator) "
+                        "values (%s, 'pagamento', %s, 'app')",
+                        (
+                            contrato_id,
+                            f"Pix direto gerado (txid {txid}): R$ {valor:.2f} para a chave Pix do proprietário",
+                        ),
+                    )
+                conn.commit()
+            return jsonify(
+                {"ok": True, "id": str(pagamento["id"]), "pix_direto": pix_direto, "asaas": None}
+            ), 201
+
+        # Asaas sandbox (opcional): só quando a chave de teste está no .env local.
         asaas = None
         if os.environ.get("ASAAS_API_KEY", "").strip():
             customer_id = criar_cliente(inquilino)
@@ -379,11 +464,88 @@ def pagar_pagamento(pagamento_id):
                     "values (%s, 'pagamento', %s, 'app')",
                     (
                         row["contrato_id"],
-                        f"Pagamento recebido: R$ {float(row['valor']):.2f}",
+                        f"Pagamento confirmado pelo proprietário: R$ {float(row['valor']):.2f}",
                     ),
                 )
             conn.commit()
         return jsonify({"ok": True, "id": str(row["id"])})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.get("/api/pagamentos/<pagamento_id>/pix")
+def pix_pagamento(pagamento_id):
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select p.*, c.proprietario_id, c.imovel_id from pagamentos p "
+                    "join contratos c on c.id=p.contrato_id where p.id=%s",
+                    (pagamento_id,),
+                )
+                pagamento = cur.fetchone()
+                if not pagamento or not pagamento.get("txid"):
+                    return jsonify({"erro": "Pagamento sem Pix direto (sem txid)"}), 404
+                cur.execute(
+                    "select * from proprietarios where id=%s",
+                    (pagamento["proprietario_id"],),
+                )
+                proprietario = cur.fetchone() or {}
+                cur.execute(
+                    "select cidade from imoveis where id=%s",
+                    (pagamento["imovel_id"],),
+                )
+                imovel = cur.fetchone() or {}
+        cidade = proprietario.get("cidade") or imovel.get("cidade") or "Joao Pessoa"
+        return jsonify(
+            {
+                "txid": pagamento["txid"],
+                "copia_e_cola": gerar_copia_e_cola(
+                    proprietario.get("chave_pix"),
+                    proprietario.get("nome"),
+                    cidade,
+                    pagamento["valor"],
+                    pagamento["txid"],
+                ),
+            }
+        )
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/pagamentos/<pagamento_id>/comprovante")
+def enviar_comprovante(pagamento_id):
+    arquivo = request.files.get("comprovante")
+    if not arquivo or not arquivo.filename:
+        return jsonify({"erro": "Envie o arquivo do comprovante"}), 400
+    try:
+        conteudo = arquivo.read()
+        hash_comprovante = hashlib.sha256(conteudo).hexdigest()
+        pasta = ROOT / "backend" / "uploads"
+        pasta.mkdir(parents=True, exist_ok=True)
+        nome_seguro = f"{pagamento_id}-{secure_filename(arquivo.filename)}"
+        (pasta / nome_seguro).write_bytes(conteudo)
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "update pagamentos set comprovante_hash=%s, comprovante_nome=%s "
+                    "where id=%s returning id, contrato_id, valor",
+                    (hash_comprovante, nome_seguro, pagamento_id),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return jsonify({"erro": "Pagamento não encontrado"}), 404
+                cur.execute(
+                    "insert into eventos_timeline "
+                    "(contrato_id, tipo, descricao, ator) "
+                    "values (%s, 'pagamento', %s, 'app')",
+                    (
+                        row["contrato_id"],
+                        f"Comprovante enviado (SHA-256 {hash_comprovante[:16]}...): R$ {float(row['valor']):.2f} — aguardando confirmação do proprietário",
+                    ),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "hash": hash_comprovante})
     except Exception as exc:  # noqa: BLE001
         return jsonify({"erro": str(exc)}), 500
 
