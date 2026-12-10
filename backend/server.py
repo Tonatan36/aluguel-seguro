@@ -22,6 +22,7 @@ import qrcode
 from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca  # noqa: F401 - Asaas é opcional
 from pdf_contrato import gerar_pdf_contrato
 from pix import gerar_copia_e_cola, gerar_txid
+from storage import r2_ativo, salvar_arquivo, url_publica
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -74,7 +75,12 @@ def _proteger():
 @app.get("/uploads/<nome>")
 def servir_upload(nome):
     # Como anexo: um arquivo .html/.svg enviado não vira XSS na origem do app.
-    return send_from_directory(str(UPLOADS), secure_filename(nome), as_attachment=True)
+    nome = secure_filename(nome)
+    if r2_ativo() and not (UPLOADS / nome).exists():
+        from flask import redirect
+
+        return redirect(url_publica(nome))
+    return send_from_directory(str(UPLOADS), nome, as_attachment=True)
 
 
 def get_conn():
@@ -778,10 +784,9 @@ def enviar_comprovante(pagamento_id):
     try:
         conteudo = arquivo.read()
         hash_comprovante = hashlib.sha256(conteudo).hexdigest()
-        pasta = ROOT / "backend" / "uploads"
-        pasta.mkdir(parents=True, exist_ok=True)
         nome_seguro = f"{pagamento_id}-{secure_filename(arquivo.filename)}"
-        (pasta / nome_seguro).write_bytes(conteudo)
+        tipo = "application/pdf" if nome_seguro.lower().endswith(".pdf") else "image/jpeg"
+        salvar_arquivo(nome_seguro, conteudo, tipo)
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
@@ -887,8 +892,7 @@ def enviar_fotos_vistoria(vistoria_id):
             if "." not in arquivo.filename or arquivo.filename.rsplit(".", 1)[1].lower() not in ("jpg", "jpeg", "png", "webp"):
                 return jsonify({"erro": "Foto precisa ser imagem (jpg/png/webp)"}), 400
             nome = f"{vistoria_id}-{secure_filename(arquivo.filename)}"
-            (UPLOADS / nome).write_bytes(arquivo.read())
-            urls.append(f"/uploads/{nome}")
+            urls.append(salvar_arquivo(nome, arquivo.read(), "image/jpeg"))
         with get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -915,13 +919,13 @@ def enviar_assinatura(contrato_id):
         if not conteudo_pdf.startswith(b"%PDF"):
             return jsonify({"erro": "O arquivo não é um PDF válido"}), 400
         nome = f"contrato-{contrato_id[:8]}-assinado.pdf"
-        (UPLOADS / nome).write_bytes(conteudo_pdf)
+        url_pdf = salvar_arquivo(nome, conteudo_pdf, "application/pdf")
         with get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "update contratos set pdf_url=%s, govbr_codigo_validacao=%s, "
                     "status='assinado', assinado_em=now() where id=%s returning id",
-                    (f"/uploads/{nome}", codigo or None, contrato_id),
+                    (url_pdf, codigo or None, contrato_id),
                 )
                 if not cur.fetchone():
                     return jsonify({"erro": "Contrato não encontrado"}), 404
@@ -934,7 +938,7 @@ def enviar_assinatura(contrato_id):
                     ),
                 )
             conn.commit()
-        return jsonify({"ok": True, "pdf": f"/uploads/{nome}"})
+        return jsonify({"ok": True, "pdf": url_pdf})
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
