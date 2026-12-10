@@ -1037,6 +1037,11 @@ def index():
     return send_from_directory(str(ROOT), "dashboard.html")
 
 
+@app.get("/estilos.css")
+def estilos():
+    return send_from_directory(str(ROOT), "estilos.css", mimetype="text/css")
+
+
 @app.get("/<pagina>")
 def pagina(pagina):
     if pagina not in _PAGINAS:

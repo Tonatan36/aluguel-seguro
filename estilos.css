@@ -1,0 +1,35 @@
+/* Aluguel Seguro — tema único: azul petróleo + verde Pix + laranja de alerta */
+:root {
+  --azul: #16324f;
+  --azul-claro: #1f4e79;
+  --verde: #15803d;
+  --verde-claro: #dcfce7;
+  --laranja: #c2410c;
+  --fundo: #eef2f6;
+  --cartao: #ffffff;
+  --texto: #1f2430;
+  --cinza: #64748b;
+  --borda: #dbe2ea;
+}
+body { background: var(--fundo) !important; color: var(--texto); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+h1, h2, h3 { color: var(--azul); }
+a { color: var(--azul-claro); }
+button, input[type="submit"], .btn, a.btn {
+  background: var(--azul) !important; color: #fff !important; border: 1px solid var(--azul) !important;
+  border-radius: 10px; padding: .6rem 1rem; cursor: pointer; font-weight: 600; text-decoration: none;
+}
+button:hover, input[type="submit"]:hover, .btn:hover { background: var(--azul-claro) !important; }
+button.secundario, .btn.secundario { background: #fff !important; color: var(--azul) !important; }
+input, select, textarea {
+  border: 1px solid var(--borda) !important; border-radius: 10px !important; padding: .6rem .7rem !important;
+  background: #fff; width: 100%; box-sizing: border-box;
+}
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul-claro); border-color: var(--azul-claro) !important; }
+label { color: var(--azul); font-weight: 600; font-size: .9rem; }
+form, .card, .cartao {
+  background: var(--cartao); border: 1px solid var(--borda); border-radius: 14px; padding: 1.2rem;
+  box-shadow: 0 2px 10px rgba(22, 50, 79, .08);
+}
+.aviso, .alert { background: #fff7e6; border-color: #e6c87a; }
+.sucesso { background: var(--verde-claro); color: var(--verde); border-radius: 10px; padding: .7rem 1rem; }
+.badge, .status { background: var(--verde-claro); color: var(--verde); }
