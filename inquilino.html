@@ -22,14 +22,14 @@ else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); })
   var html = '<p>Contrato: R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + ' · ' + c.status + '</p><h2>Cobranças</h2><ul>' +
     d.pagamentos.map(function (p) {
       return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + p.status +
-        (p.txid ? '<br><img src="' + API + '/api/pagamentos/' + p.id + '/pix/qr.png"><br><a href="' + API + '/api/pagamentos/' + p.id + '/pix">Pix Copia e Cola</a>' : '') +
+        (p.txid ? '<br><img src="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/pix/qr.png"><br><a href="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/pix">Pix Copia e Cola</a>' : '') +
         ' <input type="file" data-id="' + p.id + '" class="comp"></li>';
     }).join('') + '</ul>';
   document.getElementById('conteudo').innerHTML = html;
   document.querySelectorAll('input.comp').forEach(function (inp) {
     inp.addEventListener('change', function () {
       var fd = new FormData(); fd.append('comprovante', inp.files[0]);
-      fetch(API + '/api/pagamentos/' + inp.dataset.id + '/comprovante', { method: 'POST', body: fd }).then(function () { alert('Comprovante enviado. O proprietário vai confirmar o recebimento.'); });
+      fetch(API + '/api/inquilino/' + id + '/pagamentos/' + inp.dataset.id + '/comprovante', { method: 'POST', body: fd }).then(function () { alert('Comprovante enviado. O proprietário vai confirmar o recebimento.'); });
     });
   });
 }).catch(function () { document.getElementById('conteudo').textContent = 'Não foi possível carregar. Tente novamente em instantes.'; });

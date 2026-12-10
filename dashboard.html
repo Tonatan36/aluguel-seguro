@@ -34,6 +34,7 @@
 <script>
   var API = ''; // mesma origem: funciona no notebook e no deploy
   function br(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
   fetch(API + '/api/dashboard').then(function (r) { if (r.status === 401) { location.href = '/login.html'; throw new Error('Faça login primeiro'); } return r.json(); }).then(function (d) {
     if (d.erro) throw new Error(d.erro);
     document.getElementById('imoveis').textContent = d.imoveis;
@@ -56,7 +57,7 @@
   fetch(API + '/api/timeline').then(function (r) { return r.json(); }).then(function (dados) {
     var ul = document.getElementById('timeline');
     ul.innerHTML = Array.isArray(dados) && dados.length
-      ? dados.slice(0, 10).map(function (e) { return '<li>' + e.tipo + ' — ' + e.descricao + '</li>'; }).join('')
+      ? dados.slice(0, 10).map(function (e) { return '<li>' + esc(e.tipo) + ' — ' + esc(e.descricao) + '</li>'; }).join('')
       : '<li>Nada registrado ainda.</li>';
   });
 </script>

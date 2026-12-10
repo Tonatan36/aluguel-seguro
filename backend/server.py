@@ -5,13 +5,17 @@ apenas no arquivo .env local (ignorado pelo git) — nunca no frontend
 e nunca no chat. Sem DATABASE_URL, o servidor sobe mas os endpoints
 de banco devolvem erro explicando o que falta.
 """
+import calendar
 import hashlib
 import io
 import os
+import threading
+from datetime import date
 from pathlib import Path
 
 import psycopg2
 import psycopg2.extras
+import psycopg2.pool
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
@@ -21,6 +25,7 @@ from werkzeug.utils import secure_filename
 import qrcode
 
 from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca  # noqa: F401 - Asaas é opcional
+from dossie import gerar_pdf_dossie
 from pdf_contrato import gerar_pdf_contrato
 from pix import gerar_copia_e_cola, gerar_txid
 from storage import r2_ativo, salvar_arquivo, url_publica
@@ -92,11 +97,63 @@ def servir_upload(nome):
     return send_from_directory(str(UPLOADS), nome, as_attachment=True)
 
 
+_POOL = None
+_POOL_LOCK = threading.Lock()
+
+
+def _pool():
+    """Pool de conexões com o Neon, criado preguiçosamente (1 a 5 conexões)."""
+    global _POOL
+    if _POOL is None:
+        with _POOL_LOCK:
+            if _POOL is None:
+                url = os.environ.get("DATABASE_URL", "").strip()
+                if not url:
+                    raise RuntimeError("DATABASE_URL não definida no .env local")
+                _POOL = psycopg2.pool.ThreadedConnectionPool(1, 5, url)
+    return _POOL
+
+
+class _ConexaoPool:
+    """Context manager compatível com o uso antigo `with get_conn() as conn:`.
+
+    Devolve a conexão ao pool ao sair, sem fechar. Não faz commit
+    automático: o código continua fazendo conn.commit() explicitamente.
+    Em exceção, ou se restar transação aberta, faz rollback antes de devolver.
+    """
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def __enter__(self):
+        return self._conn
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is not None:
+                self._conn.rollback()
+            elif self._conn.get_transaction_status() == psycopg2.extensions.TRANSACTION_STATUS_INTRANS:
+                self._conn.rollback()
+        finally:
+            _pool().putconn(self._conn)
+        return False
+
+
 def get_conn():
-    url = os.environ.get("DATABASE_URL", "").strip()
-    if not url:
-        raise RuntimeError("DATABASE_URL não definida no .env local")
-    return psycopg2.connect(url)
+    return _ConexaoPool(_pool().getconn())
+
+
+def _dono_do_contrato(cur, contrato_id):
+    """proprietario_id de um contrato, ou None se o contrato não existir."""
+    cur.execute("select proprietario_id from contratos where id=%s", (contrato_id,))
+    row = cur.fetchone()
+    if not row:
+        return None
+    return row["proprietario_id"] if isinstance(row, dict) else row[0]
+
+
+def _sem_acesso():
+    return jsonify({"erro": "Sem acesso a esse registro"}), 403
 
 
 @app.get("/api/health")
@@ -225,6 +282,57 @@ def area_inquilino(contrato_id):
         return jsonify({"contrato": contrato, "pagamentos": pagamentos})
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+def _pagamento_do_contrato(contrato_id, pagamento_id):
+    """True se o pagamento pertence ao contrato (validação da área pública)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "select contrato_id from pagamentos where id=%s", (pagamento_id,)
+            )
+            row = cur.fetchone()
+    return bool(row) and str(row[0]) == str(contrato_id)
+
+
+@app.get("/api/inquilino/<contrato_id>/pagamentos/<pagamento_id>/pix")
+def pix_inquilino(contrato_id, pagamento_id):
+    """Pix Copia e Cola para o inquilino, sem login (só do próprio contrato)."""
+    if not _pagamento_do_contrato(contrato_id, pagamento_id):
+        return jsonify({"erro": "Pagamento não encontrado"}), 404
+    try:
+        dados = _copia_e_cola_pagamento(pagamento_id)
+        if not dados:
+            return jsonify({"erro": "Pagamento sem Pix direto (sem txid)"}), 404
+        return jsonify(dados)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.get("/api/inquilino/<contrato_id>/pagamentos/<pagamento_id>/pix/qr.png")
+def pix_qr_inquilino(contrato_id, pagamento_id):
+    """QR Code do Pix para o inquilino, sem login (só do próprio contrato)."""
+    if not _pagamento_do_contrato(contrato_id, pagamento_id):
+        return jsonify({"erro": "Pagamento não encontrado"}), 404
+    try:
+        dados = _copia_e_cola_pagamento(pagamento_id)
+        if not dados:
+            return jsonify({"erro": "Pagamento sem Pix direto (sem txid)"}), 404
+        img = qrcode.make(dados["copia_e_cola"])
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        return send_file(buf, mimetype="image/png")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/inquilino/<contrato_id>/pagamentos/<pagamento_id>/comprovante")
+def comprovante_inquilino(contrato_id, pagamento_id):
+    """Upload de comprovante pelo inquilino, sem login (só do próprio contrato)."""
+    if not _pagamento_do_contrato(contrato_id, pagamento_id):
+        return jsonify({"erro": "Pagamento não encontrado"}), 404
+    return _enviar_comprovante(pagamento_id)
 
 
 @app.post("/api/webhooks/asaas")
@@ -746,9 +854,21 @@ def criar_pagamento():
 
 @app.post("/api/pagamentos/<pagamento_id>/pagar")
 def pagar_pagamento(pagamento_id):
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Checagem de dono antes do update: o pagamento é do contrato do dono?
+                cur.execute(
+                    "select c.proprietario_id from pagamentos p "
+                    "join contratos c on c.id = p.contrato_id where p.id=%s",
+                    (pagamento_id,),
+                )
+                dono_pag = cur.fetchone()
+                if not dono_pag:
+                    return jsonify({"erro": "Pagamento não encontrado"}), 404
+                if dono and str(dono_pag["proprietario_id"]) != str(dono):
+                    return _sem_acesso()
                 cur.execute(
                     "update pagamentos set status='pago', pago_em=now() "
                     "where id=%s returning id, contrato_id, valor",
@@ -833,16 +953,41 @@ def pix_qr_pagamento(pagamento_id):
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
+def _vencimento_proximo_mes(dia_vencimento):
+    """Vencimento no próximo mês, no dia_vencimento do contrato.
+
+    Se o dia não existir naquele mês (ex.: dia 31 em fevereiro), usa o
+    último dia do mês.
+    """
+    hoje = date.today()
+    ano = hoje.year + (1 if hoje.month == 12 else 0)
+    mes = 1 if hoje.month == 12 else hoje.month + 1
+    try:
+        dia = int(dia_vencimento or 10)
+    except (TypeError, ValueError):
+        dia = 10
+    dia = max(1, min(dia, calendar.monthrange(ano, mes)[1]))
+    return date(ano, mes, dia)
+
+
 @app.post("/api/pagamentos/gerar-mensais")
 def gerar_mensais():
-    """Cria a cobrança do próximo mês para contratos assinados sem cobrança naquele mês."""
+    """Cria a cobrança do próximo mês só para contratos assinados sem cobrança naquele mês."""
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "select id, proprietario_id, valor from contratos "
-                    "where status != 'encerrado'"
-                )
+                if dono:
+                    cur.execute(
+                        "select id, proprietario_id, valor, dia_vencimento from contratos "
+                        "where status='assinado' and proprietario_id=%s",
+                        (dono,),
+                    )
+                else:
+                    cur.execute(
+                        "select id, proprietario_id, valor, dia_vencimento from contratos "
+                        "where status='assinado'"
+                    )
                 contratos = cur.fetchall()
                 criadas = []
                 for contrato in contratos:
@@ -853,12 +998,11 @@ def gerar_mensais():
                     )
                     if cur.fetchone():
                         continue
-                    # Vencimento: mesmo dia do mês que vem; dia 10 como padrão se o contrato não diz.
+                    vencimento = _vencimento_proximo_mes(contrato.get("dia_vencimento"))
                     cur.execute(
                         "insert into pagamentos (contrato_id, vencimento, valor, meio) "
-                        "select %s, (date_trunc('month', current_date + interval '1 month') + interval '9 days')::date, %s, 'pix' "
-                        "returning id",
-                        (contrato["id"], contrato["valor"]),
+                        "values (%s, %s, %s, 'pix') returning id",
+                        (contrato["id"], vencimento, contrato["valor"]),
                     )
                     pagamento = cur.fetchone()
                     criadas.append(str(pagamento["id"]))
@@ -895,6 +1039,12 @@ def gerar_mensais():
 
 @app.post("/api/pagamentos/<pagamento_id>/comprovante")
 def enviar_comprovante(pagamento_id):
+    """Comprovante pelo proprietário logado (passa pelo _proteger)."""
+    return _enviar_comprovante(pagamento_id)
+
+
+def _enviar_comprovante(pagamento_id):
+    """Lógica compartilhada do upload de comprovante (proprietário e inquilino)."""
     arquivo = request.files.get("comprovante")
     if not arquivo or not arquivo.filename:
         return jsonify({"erro": "Envie o arquivo do comprovante"}), 400
@@ -1025,7 +1175,21 @@ def enviar_fotos_vistoria(vistoria_id):
     arquivos = request.files.getlist("fotos")
     if not arquivos:
         return jsonify({"erro": "Envie ao menos uma foto"}), 400
+    dono = _dono_id()
     try:
+        # Checagem de dono antes de salvar qualquer arquivo.
+        if dono:
+            with get_conn() as conn:
+                with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                    cur.execute(
+                        "select contrato_id from vistorias where id=%s", (vistoria_id,)
+                    )
+                    vistoria = cur.fetchone()
+                    if not vistoria:
+                        return jsonify({"erro": "Vistoria não encontrada"}), 404
+                    dono_contrato = _dono_do_contrato(cur, vistoria["contrato_id"])
+                    if dono_contrato is None or str(dono_contrato) != str(dono):
+                        return _sem_acesso()
         urls = []
         for arquivo in arquivos:
             if not arquivo.filename:
@@ -1035,7 +1199,7 @@ def enviar_fotos_vistoria(vistoria_id):
             nome = f"{vistoria_id}-{secure_filename(arquivo.filename)}"
             urls.append(salvar_arquivo(nome, arquivo.read(), "image/jpeg"))
         with get_conn() as conn:
-            with conn.cursor() as cur:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
                     "update vistorias set fotos_url = coalesce(fotos_url, '{}') || %s::text[] "
                     "where id=%s returning id",
@@ -1055,10 +1219,20 @@ def enviar_assinatura(contrato_id):
     codigo = (request.form.get("govbr_codigo") or "").strip()
     if not arquivo or not arquivo.filename.lower().endswith(".pdf"):
         return jsonify({"erro": "Envie o PDF assinado no gov.br"}), 400
+    dono = _dono_id()
     try:
         conteudo_pdf = arquivo.read()
         if not conteudo_pdf.startswith(b"%PDF"):
             return jsonify({"erro": "O arquivo não é um PDF válido"}), 400
+        # Checagem de dono antes de salvar o PDF.
+        if dono:
+            with get_conn() as conn:
+                with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                    dono_contrato = _dono_do_contrato(cur, contrato_id)
+                    if dono_contrato is None:
+                        return jsonify({"erro": "Contrato não encontrado"}), 404
+                    if str(dono_contrato) != str(dono):
+                        return _sem_acesso()
         nome = f"contrato-{contrato_id[:8]}-assinado.pdf"
         url_pdf = salvar_arquivo(nome, conteudo_pdf, "application/pdf")
         with get_conn() as conn:
@@ -1086,6 +1260,7 @@ def enviar_assinatura(contrato_id):
 
 @app.get("/api/contratos/<contrato_id>/pdf")
 def baixar_pdf_contrato(contrato_id):
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -1096,6 +1271,8 @@ def baixar_pdf_contrato(contrato_id):
                 contrato = cur.fetchone()
                 if not contrato:
                     return jsonify({"erro": "Contrato não encontrado"}), 404
+                if dono and str(contrato["proprietario_id"]) != str(dono):
+                    return _sem_acesso()
                 cur.execute("select * from proprietarios where id=%s", (contrato["proprietario_id"],))
                 proprietario = cur.fetchone() or {}
                 cur.execute("select * from imoveis where id=%s", (contrato["imovel_id"],))
@@ -1108,6 +1285,55 @@ def baixar_pdf_contrato(contrato_id):
             mimetype="application/pdf",
             as_attachment=True,
             download_name=f"contrato-{contrato_id[:8]}.pdf",
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.get("/api/contratos/<contrato_id>/dossie.pdf")
+def baixar_dossie_contrato(contrato_id):
+    """Dossiê probatório do aluguel (Cláusula 9): contrato, gov.br,
+    vistorias, pagamentos com hashes e linha do tempo, num só PDF."""
+    dono = _dono_id()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select * from contratos where id=%s", (contrato_id,))
+                contrato = cur.fetchone()
+                if not contrato:
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                if dono and str(contrato["proprietario_id"]) != str(dono):
+                    return _sem_acesso()
+                cur.execute("select * from proprietarios where id=%s", (contrato["proprietario_id"],))
+                proprietario = cur.fetchone() or {}
+                cur.execute("select * from imoveis where id=%s", (contrato["imovel_id"],))
+                imovel = cur.fetchone() or {}
+                cur.execute("select * from inquilinos where id=%s", (contrato["inquilino_id"],))
+                inquilino = cur.fetchone() or {}
+                cur.execute(
+                    "select * from vistorias where contrato_id=%s order by criada_em",
+                    (contrato_id,),
+                )
+                vistorias = cur.fetchall()
+                cur.execute(
+                    "select id, vencimento, valor, meio, txid, status, pago_em, "
+                    "comprovante_hash, comprovante_nome from pagamentos "
+                    "where contrato_id=%s order by vencimento",
+                    (contrato_id,),
+                )
+                pagamentos = cur.fetchall()
+                cur.execute(
+                    "select tipo, descricao, ator, criado_em from eventos_timeline "
+                    "where contrato_id=%s order by criado_em",
+                    (contrato_id,),
+                )
+                eventos = cur.fetchall()
+        pdf = gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagamentos, eventos)
+        return send_file(
+            pdf,
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=f"dossie-{contrato_id[:8]}.pdf",
         )
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
