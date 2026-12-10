@@ -17,6 +17,7 @@ create table if not exists proprietarios (
   chave_pix text, -- chave Pix do proprietário: CPF, e-mail, telefone ou aleatória
   cidade text, -- cidade do recebedor, usada no BR Code do Pix
   asaas_wallet_id text, -- opcional, só se usar Asaas com split
+  senha_hash text, -- hash da senha do cadastro (nunca em texto puro)
   criado_em timestamptz not null default now()
 );
 

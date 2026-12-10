@@ -15,6 +15,7 @@ import psycopg2.extras
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
+from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 import qrcode
@@ -56,12 +57,20 @@ def _login_obrigatorio():
     return session.get("logado") != True  # noqa: E712
 
 
+def _dono_id():
+    """ID do proprietário logado com conta própria, ou None (admin APP_PASSWORD / modo local)."""
+    from flask import session
+
+    return session.get("proprietario_id")
+
+
 @app.before_request
 def _proteger():
     from flask import request, session
 
     if request.path.startswith("/api/") and request.path not in (
         "/api/login",
+        "/api/cadastro",
         "/api/health",
         "/api/webhooks/asaas",
     ):
@@ -103,16 +112,73 @@ def health():
         return jsonify({"ok": False, "erro": "Sem conexão com o banco"}), 500
 
 
+@app.post("/api/cadastro")
+def cadastro():
+    """Cadastro de novo proprietário: nome, e-mail e senha própria (hash).
+    Já entra logado, vendo só os dados dele."""
+    from flask import session
+
+    dados = request.get_json(silent=True) or {}
+    nome = (dados.get("nome") or "").strip()
+    email = (dados.get("email") or "").strip().lower()
+    senha = dados.get("senha") or ""
+    if not nome or not email or len(senha) < 6:
+        return jsonify({"erro": "Informe nome, e-mail e uma senha com 6 ou mais caracteres"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select id from proprietarios where email=%s", (email,))
+                if cur.fetchone():
+                    return jsonify({"erro": "Esse e-mail já tem uma conta. Faça login."}), 400
+                cur.execute(
+                    "insert into proprietarios (nome, email, telefone, chave_pix, cidade, senha_hash) "
+                    "values (%s, %s, %s, %s, %s, %s) returning id",
+                    (
+                        nome,
+                        email,
+                        dados.get("telefone") or None,
+                        (dados.get("chave_pix") or "").strip() or None,
+                        dados.get("cidade") or None,
+                        generate_password_hash(senha),
+                    ),
+                )
+                proprietario = cur.fetchone()
+            conn.commit()
+        session["logado"] = True
+        session["proprietario_id"] = str(proprietario["id"])
+        return jsonify({"ok": True, "id": str(proprietario["id"])}), 201
+    except Exception as exc:  # noqa: BLE001
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
 @app.post("/api/login")
 def login():
     from flask import session
 
     dados = request.get_json(silent=True) or {}
-    senha = os.environ.get("APP_PASSWORD", "").strip()
-    if not senha:
+    email = (dados.get("email") or "").strip().lower()
+    senha = dados.get("senha") or ""
+    # Login com conta própria (e-mail + senha do cadastro).
+    if email:
+        try:
+            with get_conn() as conn:
+                with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                    cur.execute("select id, senha_hash from proprietarios where email=%s", (email,))
+                    row = cur.fetchone()
+            if row and row.get("senha_hash") and check_password_hash(row["senha_hash"], senha):
+                session["logado"] = True
+                session["proprietario_id"] = str(row["id"])
+                return jsonify({"ok": True})
+            return jsonify({"erro": "E-mail ou senha incorretos"}), 401
+        except Exception as exc:  # noqa: BLE001
+            print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+    # Login legado: senha única APP_PASSWORD (admin, vê tudo).
+    senha_app = os.environ.get("APP_PASSWORD", "").strip()
+    if not senha_app:
         return jsonify({"ok": True, "aviso": "Sem APP_PASSWORD no .env — login desativado"}), 200
-    if (dados.get("senha") or "") == senha:
+    if senha == senha_app:
         session["logado"] = True
+        session.pop("proprietario_id", None)
         return jsonify({"ok": True})
     return jsonify({"erro": "Senha incorreta"}), 401
 
@@ -121,7 +187,12 @@ def login():
 def me():
     from flask import session
 
-    return jsonify({"logado": bool(session.get("logado")) or not os.environ.get("APP_PASSWORD", "").strip()})
+    return jsonify(
+        {
+            "logado": bool(session.get("logado")) or not os.environ.get("APP_PASSWORD", "").strip(),
+            "proprietario_id": session.get("proprietario_id"),
+        }
+    )
 
 
 @app.post("/api/logout")
@@ -196,13 +267,21 @@ def webhook_asaas():
 
 @app.get("/api/proprietarios")
 def listar_proprietarios():
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "select id, nome, email, telefone, chave_pix, cidade "
-                    "from proprietarios order by nome"
-                )
+                if dono:
+                    cur.execute(
+                        "select id, nome, email, telefone, chave_pix, cidade "
+                        "from proprietarios where id=%s order by nome",
+                        (dono,),
+                    )
+                else:
+                    cur.execute(
+                        "select id, nome, email, telefone, chave_pix, cidade "
+                        "from proprietarios order by nome"
+                    )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
@@ -215,17 +294,19 @@ def criar_proprietario():
     email = (dados.get("email") or "").strip()
     if not nome or not email:
         return jsonify({"erro": "Faltam nome ou email do proprietário"}), 400
+    senha_hash = generate_password_hash(dados["senha"]) if (dados.get("senha") or "") else None
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
                     "insert into proprietarios "
-                    "(nome, email, telefone, cpf_cnpj, rg, estado_civil, profissao, endereco, chave_pix, cidade) "
-                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                    "(nome, email, telefone, cpf_cnpj, rg, estado_civil, profissao, endereco, chave_pix, cidade, senha_hash) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                     "on conflict (email) do update set "
                     "nome=excluded.nome, telefone=excluded.telefone, cpf_cnpj=excluded.cpf_cnpj, "
                     "rg=excluded.rg, estado_civil=excluded.estado_civil, profissao=excluded.profissao, "
-                    "endereco=excluded.endereco, chave_pix=excluded.chave_pix, cidade=excluded.cidade "
+                    "endereco=excluded.endereco, chave_pix=excluded.chave_pix, cidade=excluded.cidade, "
+                    "senha_hash=coalesce(excluded.senha_hash, proprietarios.senha_hash) "
                     "returning id",
                     (
                         nome,
@@ -238,6 +319,7 @@ def criar_proprietario():
                         dados.get("endereco") or None,
                         (dados.get("chave_pix") or "").strip() or None,
                         dados.get("cidade") or None,
+                        senha_hash,
                     ),
                 )
                 proprietario = cur.fetchone()
@@ -254,14 +336,23 @@ def criar_proprietario():
 
 @app.get("/api/imoveis")
 def listar_imoveis():
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "select id, proprietario_id, endereco, cidade, uf, "
-                    "valor_aluguel, quartos, vagas, disponivel, criado_em "
-                    "from imoveis order by criado_em desc limit 50"
-                )
+                if dono:
+                    cur.execute(
+                        "select id, proprietario_id, endereco, cidade, uf, "
+                        "valor_aluguel, quartos, vagas, disponivel, criado_em "
+                        "from imoveis where proprietario_id=%s order by criado_em desc limit 50",
+                        (dono,),
+                    )
+                else:
+                    cur.execute(
+                        "select id, proprietario_id, endereco, cidade, uf, "
+                        "valor_aluguel, quartos, vagas, disponivel, criado_em "
+                        "from imoveis order by criado_em desc limit 50"
+                    )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
@@ -270,7 +361,7 @@ def listar_imoveis():
 @app.post("/api/imoveis")
 def criar_imovel():
     dados = request.get_json(silent=True) or {}
-    proprietario_id = (dados.get("proprietario_id") or "").strip()
+    proprietario_id = _dono_id() or (dados.get("proprietario_id") or "").strip()
     endereco = (dados.get("endereco") or "").strip()
     valor = dados.get("valor_aluguel")
     if not proprietario_id or not endereco or valor in (None, ""):
@@ -327,14 +418,24 @@ def criar_imovel():
 
 @app.get("/api/inquilinos")
 def listar_inquilinos():
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "select id, nome, email, telefone, cpf, renda_mensal, "
-                    "garantia_tipo, criado_em from inquilinos "
-                    "order by criado_em desc limit 50"
-                )
+                if dono:
+                    cur.execute(
+                        "select id, nome, email, telefone, cpf, renda_mensal, "
+                        "garantia_tipo, criado_em from inquilinos "
+                        "where id in (select inquilino_id from contratos where proprietario_id=%s) "
+                        "order by criado_em desc limit 50",
+                        (dono,),
+                    )
+                else:
+                    cur.execute(
+                        "select id, nome, email, telefone, cpf, renda_mensal, "
+                        "garantia_tipo, criado_em from inquilinos "
+                        "order by criado_em desc limit 50"
+                    )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
@@ -390,12 +491,19 @@ def criar_inquilino():
 
 @app.get("/api/contratos")
 def listar_contratos():
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "select * from contratos order by criado_em desc limit 50"
-                )
+                if dono:
+                    cur.execute(
+                        "select * from contratos where proprietario_id=%s order by criado_em desc limit 50",
+                        (dono,),
+                    )
+                else:
+                    cur.execute(
+                        "select * from contratos order by criado_em desc limit 50"
+                    )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
@@ -406,7 +514,7 @@ def criar_contrato():
     dados = request.get_json(silent=True) or {}
     imovel_id = (dados.get("imovel_id") or "").strip()
     inquilino_id = (dados.get("inquilino_id") or "").strip()
-    proprietario_id = (dados.get("proprietario_id") or "").strip()
+    proprietario_id = _dono_id() or (dados.get("proprietario_id") or "").strip()
     valor = dados.get("valor")
     inicio = (dados.get("inicio") or "").strip()
     fim = (dados.get("fim") or "").strip()
@@ -475,15 +583,26 @@ def criar_contrato():
 
 @app.get("/api/pagamentos")
 def listar_pagamentos():
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "select id, contrato_id, vencimento, valor, meio, "
-                    "asaas_charge_id, txid, comprovante_hash, comprovante_nome, "
-                    "status, pago_em, criado_em from pagamentos "
-                    "order by vencimento asc limit 100"
-                )
+                if dono:
+                    cur.execute(
+                        "select p.id, p.contrato_id, p.vencimento, p.valor, p.meio, "
+                        "p.asaas_charge_id, p.txid, p.comprovante_hash, p.comprovante_nome, "
+                        "p.status, p.pago_em, p.criado_em from pagamentos p "
+                        "join contratos c on c.id = p.contrato_id "
+                        "where c.proprietario_id=%s order by p.vencimento asc limit 100",
+                        (dono,),
+                    )
+                else:
+                    cur.execute(
+                        "select id, contrato_id, vencimento, valor, meio, "
+                        "asaas_charge_id, txid, comprovante_hash, comprovante_nome, "
+                        "status, pago_em, criado_em from pagamentos "
+                        "order by vencimento asc limit 100"
+                    )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
@@ -814,13 +933,25 @@ def enviar_comprovante(pagamento_id):
 
 @app.get("/api/timeline")
 def listar_timeline():
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "select id, tipo, descricao, ator, criado_em "
-                    "from eventos_timeline order by criado_em desc limit 50"
-                )
+                if dono:
+                    cur.execute(
+                        "select id, tipo, descricao, ator, criado_em "
+                        "from eventos_timeline "
+                        "where contrato_id in (select id from contratos where proprietario_id=%s) "
+                        "or imovel_id in (select id from imoveis where proprietario_id=%s) "
+                        "or (contrato_id is null and imovel_id is null) "
+                        "order by criado_em desc limit 50",
+                        (dono, dono),
+                    )
+                else:
+                    cur.execute(
+                        "select id, tipo, descricao, ator, criado_em "
+                        "from eventos_timeline order by criado_em desc limit 50"
+                    )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
@@ -828,14 +959,24 @@ def listar_timeline():
 
 @app.get("/api/vistorias")
 def listar_vistorias():
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "select id, contrato_id, tipo, fotos_url, observacoes, "
-                    "realizada_em, criada_em from vistorias "
-                    "order by criada_em desc limit 50"
-                )
+                if dono:
+                    cur.execute(
+                        "select v.id, v.contrato_id, v.tipo, v.fotos_url, v.observacoes, "
+                        "v.realizada_em, v.criada_em from vistorias v "
+                        "join contratos c on c.id = v.contrato_id "
+                        "where c.proprietario_id=%s order by v.criada_em desc limit 50",
+                        (dono,),
+                    )
+                else:
+                    cur.execute(
+                        "select id, contrato_id, tipo, fotos_url, observacoes, "
+                        "realizada_em, criada_em from vistorias "
+                        "order by criada_em desc limit 50"
+                    )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
         print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
@@ -974,42 +1115,68 @@ def baixar_pdf_contrato(contrato_id):
 
 @app.get("/api/dashboard")
 def dashboard():
+    dono = _dono_id()
+    # Filtro por dono: só os dados do proprietário logado com conta própria.
+    f_imovel = " where proprietario_id=%s" if dono else ""
+    f_contrato = " where proprietario_id=%s" if dono else ""
+    f_contrato_e = " and proprietario_id=%s" if dono else ""
+    f_pag = (
+        " join contratos c on c.id = pagamentos.contrato_id where c.proprietario_id=%s and"
+        if dono
+        else " where"
+    )
+    args = (dono,) if dono else ()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("select count(*) as total from imoveis")
+                cur.execute(f"select count(*) as total from imoveis{f_imovel}", args)
                 imoveis = cur.fetchone()["total"]
-                cur.execute("select count(*) as total from inquilinos")
+                if dono:
+                    cur.execute(
+                        "select count(*) as total from inquilinos "
+                        "where id in (select inquilino_id from contratos where proprietario_id=%s)",
+                        (dono,),
+                    )
+                else:
+                    cur.execute("select count(*) as total from inquilinos")
                 inquilinos = cur.fetchone()["total"]
-                cur.execute("select count(*) as total from contratos where status='assinado'")
+                cur.execute(
+                    f"select count(*) as total from contratos where status='assinado'{f_contrato_e}",
+                    args,
+                )
                 contratos_ativos = cur.fetchone()["total"]
-                cur.execute("select count(*) as total from contratos")
+                cur.execute(f"select count(*) as total from contratos{f_contrato}", args)
                 contratos_total = cur.fetchone()["total"]
                 cur.execute(
-                    "select coalesce(sum(valor),0) as total from pagamentos "
-                    "where status='pendente' and date_trunc('month', vencimento) = date_trunc('month', current_date)"
+                    f"select coalesce(sum(valor),0) as total from pagamentos{f_pag} "
+                    "status='pendente' and date_trunc('month', vencimento) = date_trunc('month', current_date)",
+                    args,
                 )
                 a_receber_mes = float(cur.fetchone()["total"])
                 cur.execute(
-                    "select coalesce(sum(valor),0) as total from pagamentos "
-                    "where status='pago' and date_trunc('month', pago_em) = date_trunc('month', current_date)"
+                    f"select coalesce(sum(valor),0) as total from pagamentos{f_pag} "
+                    "status='pago' and date_trunc('month', pago_em) = date_trunc('month', current_date)",
+                    args,
                 )
                 recebido_mes = float(cur.fetchone()["total"])
                 cur.execute(
-                    "select coalesce(sum(valor),0) as total from pagamentos "
-                    "where status='pendente' and vencimento < current_date"
+                    f"select coalesce(sum(valor),0) as total from pagamentos{f_pag} "
+                    "status='pendente' and vencimento < current_date",
+                    args,
                 )
                 atrasado = float(cur.fetchone()["total"])
                 cur.execute(
-                    "select id, vencimento, valor, status from pagamentos "
-                    "where status='pendente' and vencimento between current_date and current_date + interval '7 days' "
-                    "order by vencimento asc limit 10"
+                    f"select pagamentos.id, vencimento, valor, status from pagamentos{f_pag} "
+                    "status='pendente' and vencimento between current_date and current_date + interval '7 days' "
+                    "order by vencimento asc limit 10",
+                    args,
                 )
                 proximos = cur.fetchall()
                 cur.execute(
-                    "select id, fim from contratos where status='assinado' "
+                    f"select id, fim from contratos where status='assinado'{f_contrato_e} "
                     "and fim between current_date and current_date + interval '30 days' "
-                    "order by fim asc limit 10"
+                    "order by fim asc limit 10",
+                    args,
                 )
                 vencendo = cur.fetchall()
         return jsonify(
@@ -1033,6 +1200,7 @@ _PAGINAS = {
     "dashboard.html", "cadastro-proprietario.html", "cadastro-imovel.html",
     "cadastro-inquilino.html", "cadastro-contrato.html", "contratos.html",
     "pagamentos.html", "vistoria.html", "login.html", "inquilino.html",
+    "cadastro.html",
 }
 
 

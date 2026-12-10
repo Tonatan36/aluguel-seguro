@@ -46,6 +46,8 @@
   <input id="chave" required>
   <label for="cidade">Cidade *</label>
   <input id="cidade" value="João Pessoa" required>
+  <label for="senha">Senha da conta (para entrar com e-mail + senha; deixe em branco para não trocar)</label>
+  <input id="senha" type="password" minlength="6">
   <button type="submit">Salvar proprietário</button>
   <span id="status" role="status"></span>
 </form>
@@ -80,7 +82,8 @@
         profissao: document.getElementById('profissao').value,
         endereco: document.getElementById('endereco').value,
         chave_pix: document.getElementById('chave').value,
-        cidade: document.getElementById('cidade').value
+        cidade: document.getElementById('cidade').value,
+        senha: document.getElementById('senha').value
       })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
