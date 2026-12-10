@@ -1046,6 +1046,11 @@ def estilos():
     return send_from_directory(str(ROOT), "estilos.css", mimetype="text/css")
 
 
+@app.get("/favicon.svg")
+def favicon():
+    return send_from_directory(str(ROOT), "favicon.svg", mimetype="image/svg+xml")
+
+
 @app.get("/<pagina>")
 def pagina(pagina):
     if pagina not in _PAGINAS:

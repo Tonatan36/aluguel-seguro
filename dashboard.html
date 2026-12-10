@@ -4,33 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aluguel Seguro — Painel</title>
-<style>
-  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 720px; padding: 0 1rem; color: #1f2430; }
-  h1 { font-size: 1.5rem; }
-  h2 { font-size: 1.2rem; margin-top: 2rem; }
-  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-  .card { border: 1px solid #b8bec9; border-radius: 8px; padding: 1rem; }
-  .card b { display: block; font-size: 1.4rem; margin-top: .3rem; }
-  .aviso { background: #fff7e6; border: 1px solid #e6c87a; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
-  nav a { display: inline-block; margin: .3rem .6rem .3rem 0; }
-  ul { padding-left: 1.2rem; }
-  li { margin-bottom: .5rem; }
-</style>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/estilos.css">
 </head>
 <body>
-<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu"><a href="/">Painel</a><a href="/cadastro-imovel.html">Imóveis</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><a href="/vistoria.html">Vistoria</a></nav></header>
+<header class="topo"><div class="marca"><img src="/favicon.svg" alt="Aluguel Seguro">Aluguel <span>Seguro</span><a class="sair" href="#" onclick="fetch('/api/logout',{method:'POST'}).then(function(){location.href='/login.html';});return false;">Sair</a></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu"><a href="/">Painel</a><a href="/cadastro-imovel.html">Imóveis</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><a href="/vistoria.html">Vistoria</a></nav></header>
 
 <main><h1>Painel</h1>
-<p class="aviso" id="aviso">Painel do mês, lido do Neon pelo backend local.</p>
+<p class="aviso" id="aviso">Painel do mês, com os dados do seu aluguel.</p>
 
 <div class="cards">
   <div class="card"><span class="rotulo">Imóveis</span><b id="imoveis">—</b></div>
   <div class="card"><span class="rotulo">Inquilinos</span><b id="inquilinos">—</b></div>
   <div class="card"><span class="rotulo">Contratos assinados</span><b id="contratos">—</b></div>
   <div class="card"><span class="rotulo">A receber no mês</span><b id="a-receber">—</b></div>
-  <div class="card"><span class="rotulo">Recebido no mês</span><b id="recebido">—</b></div>
-  <div class="card"><span class="rotulo">Em atraso</span><b id="atrasado">—</b></div>
+  <div class="card destaque-verde"><span class="rotulo">Recebido no mês</span><b id="recebido">—</b></div>
+  <div class="card destaque-laranja"><span class="rotulo">Em atraso</span><b id="atrasado">—</b></div>
 </div>
 
 <section class="secao"><h2>Próximos vencimentos (7 dias)</h2>
@@ -45,7 +34,7 @@
 <script>
   var API = ''; // mesma origem: funciona no notebook e no deploy
   function br(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
-  fetch(API + '/api/dashboard').then(function (r) { return r.json(); }).then(function (d) {
+  fetch(API + '/api/dashboard').then(function (r) { if (r.status === 401) { location.href = '/login.html'; throw new Error('Faça login primeiro'); } return r.json(); }).then(function (d) {
     if (d.erro) throw new Error(d.erro);
     document.getElementById('imoveis').textContent = d.imoveis;
     document.getElementById('inquilinos').textContent = d.inquilinos;

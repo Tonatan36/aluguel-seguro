@@ -19,10 +19,12 @@ h1, h2, h3 { color: var(--azul); margin-top: 0; }
 a { color: var(--azul-claro); text-decoration: none; }
 a:hover { text-decoration: underline; }
 /* Barra superior */
-.topo { background: linear-gradient(90deg, var(--azul-escuro), var(--azul)); color: #fff; padding: 1rem 1.5rem; box-shadow: 0 2px 8px rgba(0,0,0,.15); width: 100% !important; max-width: none !important; }
+.topo { background: linear-gradient(90deg, var(--azul-escuro), var(--azul)); color: #fff; padding: 1rem 1.5rem; box-shadow: 0 2px 8px rgba(0,0,0,.15); width: 100% !important; max-width: none !important; position: sticky; top: 0; z-index: 10; }
 .topo .marca, .topo .slogan, .topo .menu { max-width: 860px; margin-left: auto; margin-right: auto; }
-.topo .marca { font-size: 1.25rem; font-weight: 800; letter-spacing: .02em; }
+.topo .marca { font-size: 1.25rem; font-weight: 800; letter-spacing: .02em; display: flex; align-items: center; gap: .6rem; }
+.topo .marca img { width: 32px; height: 32px; border-radius: 8px; }
 .topo .marca span { color: #7dd3a8; }
+.topo .sair { float: right; color: #fff; opacity: .8; font-size: .85rem; font-weight: 600; }
 .topo .slogan { font-size: .85rem; opacity: .85; margin-top: .15rem; }
 .menu { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .8rem; }
 .menu a { color: #fff; background: rgba(255,255,255,.12); padding: .45rem .8rem; border-radius: 999px; font-size: .85rem; font-weight: 600; }
@@ -50,7 +52,12 @@ form, .card, .cartao {
 .badge, .status { background: var(--verde-claro); color: var(--verde); border-radius: 999px; padding: .15rem .6rem; font-size: .8rem; font-weight: 700; }
 /* Painel */
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
-.cards .card { padding: 1.1rem 1.2rem; }
+.cards .card { padding: 1.1rem 1.2rem; border-top: 3px solid var(--azul); transition: transform .15s ease, box-shadow .15s ease; }
+.cards .card:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(22, 50, 79, .14); }
+.cards .card.destaque-verde { border-top-color: var(--verde); }
+.cards .card.destaque-verde b { color: var(--verde); }
+.cards .card.destaque-laranja { border-top-color: var(--laranja); }
+.cards .card.destaque-laranja b { color: var(--laranja); }
 .cards .card .rotulo { color: var(--cinza); font-size: .85rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 .cards .card b, .cards .card .valor { display: block; font-size: 1.5rem; margin-top: .3rem; color: var(--azul); }
 .secao { background: #fff; border: 1px solid var(--borda); border-radius: 14px; padding: 1.2rem 1.4rem; margin-top: 1.2rem; }
