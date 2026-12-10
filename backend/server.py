@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
 
+from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca
 from pdf_contrato import gerar_pdf_contrato
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -280,6 +281,7 @@ def criar_pagamento():
         valor = float(valor)
     except (TypeError, ValueError):
         return jsonify({"erro": "valor precisa ser número"}), 400
+    meio = (dados.get("meio") or "pix").lower()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -287,25 +289,73 @@ def criar_pagamento():
                     "insert into pagamentos "
                     "(contrato_id, vencimento, valor, meio) "
                     "values (%s, %s, %s, %s) returning id, criado_em",
-                    (
-                        contrato_id,
-                        vencimento,
-                        valor,
-                        dados.get("meio") or None,
-                    ),
+                    (contrato_id, vencimento, valor, meio),
                 )
                 pagamento = cur.fetchone()
                 cur.execute(
-                    "insert into eventos_timeline "
-                    "(contrato_id, tipo, descricao, ator) "
-                    "values (%s, 'cadastro', %s, 'app')",
-                    (
-                        contrato_id,
-                        f"Cobrança criada: R$ {valor:.2f} vencimento {vencimento}",
-                    ),
+                    "select * from contratos where id=%s", (contrato_id,)
                 )
+                contrato = cur.fetchone()
+                inquilino = {}
+                if contrato:
+                    cur.execute(
+                        "select * from inquilinos where id=%s",
+                        (contrato["inquilino_id"],),
+                    )
+                    inquilino = cur.fetchone() or {}
             conn.commit()
-        return jsonify({"ok": True, "id": str(pagamento["id"])}), 201
+
+        # Asaas sandbox: só quando a chave de teste está no .env local.
+        asaas = None
+        if os.environ.get("ASAAS_API_KEY", "").strip():
+            customer_id = criar_cliente(inquilino)
+            cobranca = criar_cobranca(
+                customer_id,
+                valor,
+                vencimento,
+                meio,
+                f"Aluguel Seguro — contrato {contrato_id[:8]}",
+            )
+            pix = {}
+            if meio == "pix":
+                pix = buscar_pix_qrcode(cobranca["id"])
+            asaas = {
+                "id": cobranca["id"],
+                "invoiceUrl": cobranca.get("invoiceUrl"),
+                "bankSlipUrl": cobranca.get("bankSlipUrl"),
+                "pix_payload": pix.get("payload"),
+            }
+            with get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "update pagamentos set asaas_charge_id=%s where id=%s",
+                        (cobranca["id"], pagamento["id"]),
+                    )
+                    cur.execute(
+                        "insert into eventos_timeline "
+                        "(contrato_id, tipo, descricao, ator) "
+                        "values (%s, 'pagamento', %s, 'app')",
+                        (
+                            contrato_id,
+                            f"Cobrança Asaas (sandbox) criada: {cobranca['id']} — R$ {valor:.2f} vencimento {vencimento}",
+                        ),
+                    )
+                conn.commit()
+        else:
+            with get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "insert into eventos_timeline "
+                        "(contrato_id, tipo, descricao, ator) "
+                        "values (%s, 'cadastro', %s, 'app')",
+                        (
+                            contrato_id,
+                            f"Cobrança criada (sem Asaas — sem chave no .env): R$ {valor:.2f} vencimento {vencimento}",
+                        ),
+                    )
+                conn.commit()
+        resposta = {"ok": True, "id": str(pagamento["id"]), "asaas": asaas}
+        return jsonify(resposta), 201
     except Exception as exc:  # noqa: BLE001
         return jsonify({"erro": str(exc)}), 500
 

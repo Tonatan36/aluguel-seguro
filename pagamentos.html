@@ -21,7 +21,7 @@
 </head>
 <body>
 <h1>Pagamentos</h1>
-<p class="aviso" id="aviso">Cobrança de teste, sem dinheiro real. O Asaas em sandbox entra depois; aqui o pagamento é só registrado no Neon.</p>
+<p class="aviso" id="aviso">Cobrança de teste no Asaas sandbox, sem dinheiro real. Sem a chave de teste no .env, a cobrança é só registrada no Neon.</p>
 
 <form id="form-pagamento">
   <label for="contrato">Contrato *</label>
@@ -65,7 +65,8 @@
       if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhuma cobrança ainda.</li>'; return; }
       ul.innerHTML = dados.map(function (p) {
         var btn = p.status === 'pago' ? 'Pago' : '<button class="pagar" data-id="' + p.id + '">Marcar como pago</button>';
-        return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + ' ' + btn + '</li>';
+        var asaas = p.asaas_charge_id ? ' · Asaas: ' + p.asaas_charge_id : '';
+        return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + asaas + ' ' + btn + '</li>';
       }).join('');
       ul.querySelectorAll('button.pagar').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -107,7 +108,9 @@
       body: JSON.stringify(dados)
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
-      statusEl.textContent = ' Cobrança criada no Neon.';
+      var link = res.j.asaas && res.j.asaas.invoiceUrl ? ' Link da cobrança: ' + res.j.asaas.invoiceUrl : '';
+      var pix = res.j.asaas && res.j.asaas.pix_payload ? ' Código Pix (copia e cola): ' + res.j.asaas.pix_payload : '';
+      statusEl.textContent = ' Cobrança criada no Neon.' + (res.j.asaas ? ' Asaas sandbox: ' + res.j.asaas.id + '.' : ' Sem chave Asaas no .env, só no Neon.') + link + pix;
       statusEl.className = 'ok';
       carregarPagamentos(); carregarTimeline();
     }).catch(function (err) {
