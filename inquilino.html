@@ -13,6 +13,7 @@ var API = ''; // mesma origem: funciona no notebook e no deploy
 var id = new URLSearchParams(location.search).get('contrato');
 if (!id) document.getElementById('conteudo').textContent = 'Falta o contrato na URL: inquilino.html?contrato=ID';
 else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); }).then(function (d) {
+  if (d.erro || !d.contrato) { document.getElementById('conteudo').textContent = 'Contrato não encontrado. Confira o ID na URL: ele é o código longo da tela de Contratos, depois de /api/contratos/.'; return; }
   var c = d.contrato;
   var html = '<p>Contrato: R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + ' · ' + c.status + '</p><h2>Cobranças</h2><ul>' +
     d.pagamentos.map(function (p) {
@@ -27,7 +28,7 @@ else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); })
       fetch(API + '/api/pagamentos/' + inp.dataset.id + '/comprovante', { method: 'POST', body: fd }).then(function () { alert('Comprovante enviado. O proprietário vai confirmar o recebimento.'); });
     });
   });
-});
+}).catch(function () { document.getElementById('conteudo').textContent = 'Não foi possível carregar. Confira se o backend está rodando.'; });
 </script>
 </body>
 </html>
