@@ -215,7 +215,12 @@ def criar_proprietario():
                 cur.execute(
                     "insert into proprietarios "
                     "(nome, email, telefone, cpf_cnpj, rg, estado_civil, profissao, endereco, chave_pix, cidade) "
-                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                    "on conflict (email) do update set "
+                    "nome=excluded.nome, telefone=excluded.telefone, cpf_cnpj=excluded.cpf_cnpj, "
+                    "rg=excluded.rg, estado_civil=excluded.estado_civil, profissao=excluded.profissao, "
+                    "endereco=excluded.endereco, chave_pix=excluded.chave_pix, cidade=excluded.cidade "
+                    "returning id",
                     (
                         nome,
                         email,
