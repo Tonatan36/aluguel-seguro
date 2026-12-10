@@ -7,13 +7,16 @@ multas/rescisão, manutenção/vistoria, Pix direto e assinaturas.
 Isto é um modelo de rascunho — revisar com um modelo jurídico
 antes de usar com um inquilino real.
 """
+from datetime import datetime
 from html import escape as _escape
 from io import BytesIO
 
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import cm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+from reportlab.pdfgen import canvas as _canvas
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.lib import colors
 
 _UNIDADES = ["", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove"]
 _DEZENAS = ["", "dez", "vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa"]
@@ -74,6 +77,48 @@ def _data(valor):
     return _escape(str(valor)[:10])
 
 
+class _CanvasNumerado(_canvas.Canvas):
+    """Canvas que escreve 'Página X de Y' no rodapé de todas as páginas."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._paginas = []
+
+    def showPage(self):
+        self._paginas.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        total = len(self._paginas)
+        for estado in self._paginas:
+            self.__dict__.update(estado)
+            self._rodape(total)
+            super().showPage()
+        super().save()
+
+    def _rodape(self, total):
+        contrato_id = getattr(self, "_contrato_id_curto", "")
+        gerado_em = getattr(self, "_gerado_em", "")
+        self.saveState()
+        self.setFont("Helvetica", 8)
+        self.setFillColor(colors.HexColor("#64748b"))
+        self.drawCentredString(
+            A4[0] / 2, 1.2 * cm,
+            f"Contrato {contrato_id} · Gerado em {gerado_em} · Página {self._pageNumber} de {total}",
+        )
+        self.restoreState()
+
+
+def _caixa_assinatura(papel, nome, documento):
+    """Uma caixa de assinatura com respiro de 2,5 cm para o selo do gov.br."""
+    return [
+        Spacer(1, 2.5 * cm),
+        Paragraph("_____________________________________", getSampleStyleSheet()["Normal"]),
+        Paragraph(f"<b>{papel}:</b> {nome}", getSampleStyleSheet()["Normal"]),
+        Paragraph(documento, getSampleStyleSheet()["Normal"]),
+    ]
+
+
 def gerar_pdf_contrato(contrato, proprietario, imovel, inquilino):
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=2 * cm, bottomMargin=2 * cm, leftMargin=2 * cm, rightMargin=2 * cm)
@@ -86,7 +131,22 @@ def gerar_pdf_contrato(contrato, proprietario, imovel, inquilino):
     valor = float(contrato.get("valor") or 0)
     fiador = _v(contrato, "fiador_nome", "")
     garantia = _v(inquilino, "garantia_tipo", "sem garantia")
+    status = (contrato.get("status") or "rascunho").strip().lower()
+    gerado_em = datetime.now().strftime("%d/%m/%Y %H:%M")
+    contrato_id = str(contrato.get("id") or "")
+    id_curto = contrato_id[:8]
+
+    def _build(canvas_obj, doc_obj):
+        canvas_obj._contrato_id_curto = id_curto
+        canvas_obj._gerado_em = gerado_em
+
     texto = [
+        ("CONTRATO DE LOCAÇÃO", titulo),
+    ]
+    # Aviso de minuta só quando o contrato ainda é rascunho.
+    if status == "rascunho":
+        texto.append(("MINUTA PARA CONFERÊNCIA — documento ainda não assinado", estilos["Heading3"]))
+    texto += [
         ("CONTRATO DE LOCAÇÃO", titulo),
         (f"Cláusula 1 — Identificação das partes. LOCADOR: {_v(proprietario, 'nome')}, RG {_v(proprietario, 'rg')}, CPF/CNPJ {_v(proprietario, 'cpf_cnpj')}, estado civil {_v(proprietario, 'estado_civil')}, profissão {_v(proprietario, 'profissao')}, endereço {_v(proprietario, 'endereco')}, e-mail {_v(proprietario, 'email')}, telefone {_v(proprietario, 'telefone')}. LOCATÁRIO: {_v(inquilino, 'nome')}, RG {_v(inquilino, 'rg')}, CPF {_v(inquilino, 'cpf')}, estado civil {_v(inquilino, 'estado_civil')}, profissão {_v(inquilino, 'profissao')}, endereço {_v(inquilino, 'endereco')}, e-mail {_v(inquilino, 'email')}, telefone {_v(inquilino, 'telefone')}." + (f" FIADOR: {fiador}, RG {_v(contrato, 'fiador_rg')}, CPF {_v(contrato, 'fiador_cpf')}." if fiador else ""), normal),
         (f"Cláusula 2 — Objeto e finalidade. Imóvel: {_v(imovel, 'endereco')}, {_v(imovel, 'cidade')}/{_v(imovel, 'uf')}, {_v(imovel, 'quartos')} quarto(s), {_v(imovel, 'vagas')} vaga(s), metragem {_v(imovel, 'metragem_m2')} m², cômodos {_v(imovel, 'comodos')}, matrícula {_v(imovel, 'matricula')}, inscrição IPTU {_v(imovel, 'inscricao_iptu')}. Finalidade: {_v(imovel, 'finalidade', 'residencial')} — o uso é exclusivamente para essa finalidade.", normal),
@@ -97,20 +157,56 @@ def gerar_pdf_contrato(contrato, proprietario, imovel, inquilino):
         (f"Cláusula 7 — Multas e rescisão. Multa por rescisão antecipada: {_v(contrato, 'multa_pct', '0')}% do valor, proporcional ao prazo restante. Multa por atraso no pagamento: {_v(contrato, 'multa_atraso_pct', '2')}% ao mês, mais juros. A saída antecipada segue a regra proporcional da lei.", normal),
         ("Cláusula 8 — Manutenção e vistoria. Reparos do dia a dia ficam com o locatário; reparos estruturais, com o locador. O laudo de vistoria de entrada, assinado pelas partes, registra o estado do imóvel e é anexo deste contrato; a vistoria de saída compara com esse laudo.", normal),
         ("Cláusula 9 — Comprovantes e registro. Pagamentos, comprovantes (com hash), vistorias e avisos ficam registrados na linha do tempo do Aluguel Seguro e formam o dossiê do aluguel.", normal),
-        ("Cláusula 10 — Local, data e assinaturas. Assinam locador, locatário, fiador (se houver) e duas testemunhas. Vale assinatura eletrônica válida (gov.br) e assinatura física, com reconhecimento de firma opcional, mas recomendado. Foro: comarca do imóvel, salvo acordo em contrário.", normal),
-        ("", normal),
-        ("_________________________________        _________________________________", normal),
-        (f"{_v(proprietario, 'nome')} (Locador)        {_v(inquilino, 'nome')} (Locatário)", normal),
-        ("", normal),
-        ("_________________________________        _________________________________", normal),
-        (f"{fiador or 'Fiador (se houver)'}        Testemunha 1: ___________________  Testemunha 2: ___________________", normal),
-        ("", normal),
-        (f"Local e data: {_v(imovel, 'cidade')}, ____/____/________. Status no sistema: {contrato.get('status') or 'rascunho'}.", normal),
+        ("Cláusula 10 — Assinatura Eletrônica, Comunicações e Foro. As partes reconhecem como válida e plenamente eficaz a assinatura eletrônica deste instrumento por meio da plataforma gov.br (Lei nº 14.063/2020), dispensada a assinatura de testemunhas quando utilizada assinatura eletrônica cuja integridade seja conferida por provedor oficial (art. 784, § 4º, do CPC), ou mediante assinatura física com duas testemunhas. As partes reconhecem como válidos os avisos e comprovantes enviados aos e-mails e telefones informados na Cláusula 1 e registrados no Aluguel Seguro. Fica eleito o foro da comarca do imóvel para dirimir eventuais controvérsias.", normal),
     ]
     story = []
     for conteudo, estilo in texto:
         story.append(Paragraph(conteudo, estilo))
         story.append(Spacer(1, 0.3 * cm))
-    doc.build(story)
+
+    # Bloco final de assinatura: nunca se divide entre páginas.
+    bloco = []
+    bloco.append(Paragraph(f"Local e data: {_v(imovel, 'cidade')}, ____/____/________.", normal))
+    bloco.append(Spacer(1, 0.4 * cm))
+    tabela = Table(
+        [[
+            _caixa_assinatura("LOCADOR", _v(proprietario, "nome"), f"CPF/CNPJ: {_v(proprietario, 'cpf_cnpj')}"),
+            _caixa_assinatura("LOCATÁRIO", _v(inquilino, "nome"), f"CPF: {_v(inquilino, 'cpf')}"),
+        ]],
+        colWidths=[8 * cm, 8 * cm],
+    )
+    tabela.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#dbe2ea")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#dbe2ea")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("ROWBACKGROUNDS", (0, 0), (-1, -1), [colors.white]),
+    ]))
+    # Altura mínima de 2,5 cm por célula para o selo do gov.br não cobrir nomes e CPFs.
+    tabela._argW = [8 * cm, 8 * cm]
+    bloco.append(tabela)
+    if fiador:
+        bloco.append(Spacer(1, 0.4 * cm))
+        tabela_fiador = Table(
+            [[_caixa_assinatura("FIADOR", fiador, f"CPF: {_v(contrato, 'fiador_cpf')} · RG: {_v(contrato, 'fiador_rg')}")]],
+            colWidths=[8 * cm],
+        )
+        tabela_fiador.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#dbe2ea")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ]))
+        bloco.append(tabela_fiador)
+    bloco.append(Spacer(1, 0.4 * cm))
+    bloco.append(Paragraph("Validação digital: assinado via gov.br (verificável em validar.iti.gov.br).", normal))
+    bloco.append(Paragraph(f"Identificador no Aluguel Seguro: {contrato_id}", normal))
+    story.append(KeepTogether(bloco))
+    doc.build(story, canvasmaker=_CanvasNumerado, onFirstPage=_build, onLaterPages=_build)
     buf.seek(0)
     return buf
