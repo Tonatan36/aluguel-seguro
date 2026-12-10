@@ -19,7 +19,7 @@
 <ul id="contratos"><li>Carregando...</li></ul>
 <nav><a href="/">← Painel</a> · <a href="/cadastro-contrato.html">+ Novo contrato</a></nav>
 <script>
-  var API = 'http://127.0.0.1:5000';
+  var API = ''; // mesma origem: funciona no notebook e no deploy
   fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
     var ul = document.getElementById('contratos');
     if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhum contrato ainda.</li>'; return; }

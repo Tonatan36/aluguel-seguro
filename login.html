@@ -11,7 +11,7 @@
 <script>
 document.getElementById('f').addEventListener('submit', function (e) {
   e.preventDefault();
-  fetch('http://127.0.0.1:5000/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ senha: document.getElementById('senha').value }) })
+  fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ senha: document.getElementById('senha').value }) })
     .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) { if (res.ok) location.href = '/'; else document.getElementById('s').textContent = ' Senha incorreta.'; });
 });

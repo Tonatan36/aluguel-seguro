@@ -81,7 +81,7 @@ A connection string fica só no <code>.env</code> local, nunca nesta página.</p
 <nav><a href="/">← Voltar para cadastro de imóvel</a></nav>
 
 <script>
-  var API = 'http://127.0.0.1:5000';
+  var API = ''; // mesma origem: funciona no notebook e no deploy
   fetch(API + '/api/health').then(function (r) { return r.json(); }).then(function (j) {
     if (!j.ok) document.getElementById('aviso').textContent = 'Backend sem conexão com o Neon: ' + (j.erro || '');
   }).catch(function () {

@@ -83,7 +83,7 @@ Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois
 <nav><a href="/">← Voltar para cadastro de imóvel</a> · <a href="/cadastro-inquilino.html">Cadastro de inquilino →</a></nav>
 
 <script>
-  var API = 'http://127.0.0.1:5000';
+  var API = ''; // mesma origem: funciona no notebook e no deploy
   function carregar(url, selId, rotulo) {
     return fetch(API + url).then(function (r) { return r.json(); }).then(function (dados) {
       var sel = document.getElementById(selId);

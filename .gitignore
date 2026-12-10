@@ -6,3 +6,5 @@ node_modules/
 .DS_Store
 *.log
 backend/uploads/
+__pycache__/
+*.pyc

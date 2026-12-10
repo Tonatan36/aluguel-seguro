@@ -42,6 +42,8 @@ def _extenso_ate_999(n):
 
 
 def valor_por_extenso(valor):
+    if float(valor) <= 0:
+        raise ValueError("Valor do contrato precisa ser maior que zero")
     reais = int(valor)
     centavos = int(round((valor - reais) * 100))
     milhares, resto = divmod(reais, 1000)

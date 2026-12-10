@@ -6,10 +6,18 @@ Não há confirmação automática — o recebimento é confirmado pelo
 proprietário após o comprovante, como no fluxo do MVP.
 """
 import re
+import unicodedata
+
+
+def _sem_acento(texto):
+    """BR Code usa ASCII: remove acentos (João -> Joao)."""
+    return unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode("ascii")
 
 
 def _campo(codigo, valor):
-    return f"{codigo}{len(valor):02d}{valor}"
+    # O padrão EMV conta BYTES UTF-8, não caracteres — com acento, len() errava.
+    valor = _sem_acento(valor)
+    return f"{codigo}{len(valor.encode('utf-8')):02d}{valor}"
 
 
 def crc16(payload):
@@ -29,8 +37,10 @@ def gerar_txid(pagamento_id, vencimento):
 
 
 def gerar_copia_e_cola(chave_pix, nome, cidade, valor, txid):
-    nome = (nome or "Proprietario")[:25]
-    cidade = (cidade or "Joao Pessoa")[:15]
+    if float(valor) <= 0:
+        raise ValueError("Valor do Pix precisa ser maior que zero")
+    nome = _sem_acento(nome or "Proprietario")[:25]
+    cidade = _sem_acento(cidade or "Joao Pessoa")[:15]
     conta = _campo("00", "br.gov.bcb.pix") + _campo("01", chave_pix.strip())
     payload = (
         _campo("00", "01")

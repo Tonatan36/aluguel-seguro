@@ -26,16 +26,27 @@ from pix import gerar_copia_e_cola, gerar_txid
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
-app = Flask(__name__, static_folder=str(ROOT), static_url_path="")
-app.secret_key = os.environ.get("APP_SECRET", "aluguel-seguro-mvp-local")
-CORS(app, supports_credentials=True)
+app = Flask(__name__)  # sem static_folder: a raiz do repo NÃO é servida (antes, /.env era público)
+app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # uploads até 10 MB
+_secret = os.environ.get("APP_SECRET", "").strip()
+if not _secret:
+    # Sem APP_SECRET, a sessão é aleatória a cada boot (não forjável com valor padrão).
+    # Em deploy, configure APP_SECRET no .env / nas variáveis do Render.
+    _secret = os.urandom(32).hex()
+app.secret_key = _secret
+_origins = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "http://127.0.0.1:5000,http://localhost:5000").split(",") if o.strip()]
+CORS(app, supports_credentials=True, origins=_origins)
+
+if os.environ.get("PORT") and not os.environ.get("APP_PASSWORD", "").strip():
+    raise RuntimeError("Em deploy, configure APP_PASSWORD no ambiente — sem ela, a API ficaria aberta.")
 
 UPLOADS = ROOT / "backend" / "uploads"
 UPLOADS.mkdir(parents=True, exist_ok=True)
 
 
 def _login_obrigatorio():
-    """Login só quando APP_PASSWORD está no .env; sem senha, modo aberto (local)."""
+    """Login só quando APP_PASSWORD está no .env; sem senha, modo aberto (local).
+    Em deploy (PORT definido, ex.: Render), sem APP_PASSWORD o servidor nem sobe."""
     senha = os.environ.get("APP_PASSWORD", "").strip()
     if not senha:
         return False
@@ -62,7 +73,8 @@ def _proteger():
 
 @app.get("/uploads/<nome>")
 def servir_upload(nome):
-    return send_from_directory(str(UPLOADS), secure_filename(nome))
+    # Como anexo: um arquivo .html/.svg enviado não vira XSS na origem do app.
+    return send_from_directory(str(UPLOADS), secure_filename(nome), as_attachment=True)
 
 
 def get_conn():
@@ -80,8 +92,9 @@ def health():
                 cur.execute("select 1")
                 cur.fetchone()
         return jsonify({"ok": True, "banco": "neon"})
-    except Exception as exc:  # noqa: BLE001 - erro vai para a tela, mão na massa
-        return jsonify({"ok": False, "erro": str(exc)}), 500
+    except Exception as exc:  # noqa: BLE001
+        print(f"[health] erro: {exc}")
+        return jsonify({"ok": False, "erro": "Sem conexão com o banco"}), 500
 
 
 @app.post("/api/login")
@@ -119,7 +132,10 @@ def area_inquilino(contrato_id):
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("select * from contratos where id=%s", (contrato_id,))
+                cur.execute(
+                    "select id, valor, inicio, fim, status from contratos where id=%s",
+                    (contrato_id,),
+                )
                 contrato = cur.fetchone()
                 if not contrato:
                     return jsonify({"erro": "Contrato não encontrado"}), 404
@@ -131,14 +147,16 @@ def area_inquilino(contrato_id):
                 pagamentos = cur.fetchall()
         return jsonify({"contrato": contrato, "pagamentos": pagamentos})
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/webhooks/asaas")
 def webhook_asaas():
     """Webhook Asaas (opcional): marca pago quando o pagamento é recebido/confirmado."""
     token = os.environ.get("ASAAS_WEBHOOK_TOKEN", "").strip()
-    if token and request.headers.get("asaas-access-token") != token:
+    if not token:
+        return jsonify({"erro": "Webhook desativado: configure ASAAS_WEBHOOK_TOKEN"}), 401
+    if request.headers.get("asaas-access-token") != token:
         return jsonify({"erro": "Token inválido"}), 401
     dados = request.get_json(silent=True) or {}
     evento = dados.get("event", "")
@@ -167,7 +185,7 @@ def webhook_asaas():
             conn.commit()
         return jsonify({"ok": True})
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/proprietarios")
@@ -181,7 +199,7 @@ def listar_proprietarios():
                 )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/proprietarios")
@@ -220,7 +238,7 @@ def criar_proprietario():
             conn.commit()
         return jsonify({"ok": True, "id": str(proprietario["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/imoveis")
@@ -235,7 +253,7 @@ def listar_imoveis():
                 )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/imoveis")
@@ -250,6 +268,8 @@ def criar_imovel():
         valor = float(valor)
     except (TypeError, ValueError):
         return jsonify({"erro": "valor_aluguel precisa ser número"}), 400
+    if valor <= 0:
+        return jsonify({"erro": "valor_aluguel precisa ser maior que zero"}), 400
 
     fotos = dados.get("fotos_url") or []
     if isinstance(fotos, str):
@@ -291,7 +311,7 @@ def criar_imovel():
             conn.commit()
         return jsonify({"ok": True, "id": str(imovel["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/inquilinos")
@@ -306,7 +326,7 @@ def listar_inquilinos():
                 )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/inquilinos")
@@ -354,7 +374,7 @@ def criar_inquilino():
             conn.commit()
         return jsonify({"ok": True, "id": str(inquilino["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/contratos")
@@ -367,7 +387,7 @@ def listar_contratos():
                 )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/contratos")
@@ -387,6 +407,10 @@ def criar_contrato():
         valor = float(valor)
     except (TypeError, ValueError):
         return jsonify({"erro": "valor precisa ser número"}), 400
+    if valor <= 0:
+        return jsonify({"erro": "valor precisa ser maior que zero"}), 400
+    if fim <= inicio:
+        return jsonify({"erro": "A data de fim precisa ser depois do início"}), 400
     multa = dados.get("multa_pct")
     if multa not in (None, ""):
         try:
@@ -435,7 +459,7 @@ def criar_contrato():
             conn.commit()
         return jsonify({"ok": True, "id": str(contrato["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/pagamentos")
@@ -451,7 +475,7 @@ def listar_pagamentos():
                 )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/pagamentos")
@@ -466,6 +490,8 @@ def criar_pagamento():
         valor = float(valor)
     except (TypeError, ValueError):
         return jsonify({"erro": "valor precisa ser número"}), 400
+    if valor <= 0:
+        return jsonify({"erro": "valor precisa ser maior que zero"}), 400
     meio = (dados.get("meio") or "pix").lower()
     try:
         with get_conn() as conn:
@@ -585,7 +611,7 @@ def criar_pagamento():
         resposta = {"ok": True, "id": str(pagamento["id"]), "asaas": asaas}
         return jsonify(resposta), 201
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/pagamentos/<pagamento_id>/pagar")
@@ -613,7 +639,7 @@ def pagar_pagamento(pagamento_id):
             conn.commit()
         return jsonify({"ok": True, "id": str(row["id"])})
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 def _copia_e_cola_pagamento(pagamento_id):
@@ -659,7 +685,7 @@ def pix_pagamento(pagamento_id):
             return jsonify({"erro": "Pagamento sem Pix direto (sem txid)"}), 404
         return jsonify(dados)
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/pagamentos/<pagamento_id>/pix/qr.png")
@@ -674,7 +700,7 @@ def pix_qr_pagamento(pagamento_id):
         buf.seek(0)
         return send_file(buf, mimetype="image/png")
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/pagamentos/gerar-mensais")
@@ -734,7 +760,7 @@ def gerar_mensais():
             conn.commit()
         return jsonify({"ok": True, "criadas": criadas, "total": len(criadas)})
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/pagamentos/<pagamento_id>/comprovante")
@@ -742,6 +768,8 @@ def enviar_comprovante(pagamento_id):
     arquivo = request.files.get("comprovante")
     if not arquivo or not arquivo.filename:
         return jsonify({"erro": "Envie o arquivo do comprovante"}), 400
+    if "." not in arquivo.filename or arquivo.filename.rsplit(".", 1)[1].lower() not in ("pdf", "jpg", "jpeg", "png"):
+        return jsonify({"erro": "Comprovante precisa ser PDF ou imagem (jpg/png)"}), 400
     try:
         conteudo = arquivo.read()
         hash_comprovante = hashlib.sha256(conteudo).hexdigest()
@@ -771,7 +799,7 @@ def enviar_comprovante(pagamento_id):
             conn.commit()
         return jsonify({"ok": True, "hash": hash_comprovante})
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/timeline")
@@ -785,7 +813,7 @@ def listar_timeline():
                 )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/vistorias")
@@ -800,7 +828,7 @@ def listar_vistorias():
                 )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/vistorias")
@@ -838,7 +866,7 @@ def criar_vistoria():
             conn.commit()
         return jsonify({"ok": True, "id": str(vistoria["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/vistorias/<vistoria_id>/fotos")
@@ -851,6 +879,8 @@ def enviar_fotos_vistoria(vistoria_id):
         for arquivo in arquivos:
             if not arquivo.filename:
                 continue
+            if "." not in arquivo.filename or arquivo.filename.rsplit(".", 1)[1].lower() not in ("jpg", "jpeg", "png", "webp"):
+                return jsonify({"erro": "Foto precisa ser imagem (jpg/png/webp)"}), 400
             nome = f"{vistoria_id}-{secure_filename(arquivo.filename)}"
             (UPLOADS / nome).write_bytes(arquivo.read())
             urls.append(f"/uploads/{nome}")
@@ -866,7 +896,7 @@ def enviar_fotos_vistoria(vistoria_id):
             conn.commit()
         return jsonify({"ok": True, "fotos": urls})
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/contratos/<contrato_id>/assinatura")
@@ -876,8 +906,11 @@ def enviar_assinatura(contrato_id):
     if not arquivo or not arquivo.filename.lower().endswith(".pdf"):
         return jsonify({"erro": "Envie o PDF assinado no gov.br"}), 400
     try:
+        conteudo_pdf = arquivo.read()
+        if not conteudo_pdf.startswith(b"%PDF"):
+            return jsonify({"erro": "O arquivo não é um PDF válido"}), 400
         nome = f"contrato-{contrato_id[:8]}-assinado.pdf"
-        (UPLOADS / nome).write_bytes(arquivo.read())
+        (UPLOADS / nome).write_bytes(conteudo_pdf)
         with get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -898,7 +931,7 @@ def enviar_assinatura(contrato_id):
             conn.commit()
         return jsonify({"ok": True, "pdf": f"/uploads/{nome}"})
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/contratos/<contrato_id>/pdf")
@@ -906,7 +939,10 @@ def baixar_pdf_contrato(contrato_id):
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("select * from contratos where id=%s", (contrato_id,))
+                cur.execute(
+                    "select id, valor, inicio, fim, status from contratos where id=%s",
+                    (contrato_id,),
+                )
                 contrato = cur.fetchone()
                 if not contrato:
                     return jsonify({"erro": "Contrato não encontrado"}), 404
@@ -924,7 +960,7 @@ def baixar_pdf_contrato(contrato_id):
             download_name=f"contrato-{contrato_id[:8]}.pdf",
         )
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/dashboard")
@@ -981,7 +1017,14 @@ def dashboard():
             }
         )
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"erro": str(exc)}), 500
+        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+_PAGINAS = {
+    "dashboard.html", "cadastro-proprietario.html", "cadastro-imovel.html",
+    "cadastro-inquilino.html", "cadastro-contrato.html", "contratos.html",
+    "pagamentos.html", "vistoria.html", "login.html", "inquilino.html",
+}
 
 
 @app.get("/")
@@ -989,6 +1032,13 @@ def index():
     return send_from_directory(str(ROOT), "dashboard.html")
 
 
+@app.get("/<pagina>")
+def pagina(pagina):
+    if pagina not in _PAGINAS:
+        return jsonify({"erro": "Página não encontrada"}), 404
+    return send_from_directory(str(ROOT), pagina)
+
+
 if __name__ == "__main__":
-    # Porta 5000, só na máquina local.
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    # Porta 5000, só na máquina local. Debug só com FLASK_DEBUG=1.
+    app.run(host="127.0.0.1", port=5000, debug=os.environ.get("FLASK_DEBUG") == "1")

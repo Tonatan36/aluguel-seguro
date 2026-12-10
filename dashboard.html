@@ -50,7 +50,7 @@
 </nav>
 
 <script>
-  var API = 'http://127.0.0.1:5000';
+  var API = ''; // mesma origem: funciona no notebook e no deploy
   function br(v) { return 'R$ ' + parseFloat(v || 0).toFixed(2); }
   fetch(API + '/api/dashboard').then(function (r) { return r.json(); }).then(function (d) {
     if (d.erro) throw new Error(d.erro);

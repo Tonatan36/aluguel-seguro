@@ -9,7 +9,7 @@
 <p>Veja seu contrato, pague o Pix e envie o comprovante. Link por contrato, sem login.</p>
 <div id="conteudo">Carregando...</div>
 <script>
-var API = 'http://127.0.0.1:5000';
+var API = ''; // mesma origem: funciona no notebook e no deploy
 var id = new URLSearchParams(location.search).get('contrato');
 if (!id) document.getElementById('conteudo').textContent = 'Falta o contrato na URL: inquilino.html?contrato=ID';
 else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); }).then(function (d) {

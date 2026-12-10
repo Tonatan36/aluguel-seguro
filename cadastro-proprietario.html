@@ -51,7 +51,7 @@
 <nav><a href="/">← Painel</a> · <a href="/cadastro-imovel.html">Cadastro de imóvel →</a></nav>
 
 <script>
-  var API = 'http://127.0.0.1:5000';
+  var API = ''; // mesma origem: funciona no notebook e no deploy
   function carregar() {
     fetch(API + '/api/proprietarios').then(function (r) { return r.json(); }).then(function (dados) {
       var ul = document.getElementById('proprietarios');

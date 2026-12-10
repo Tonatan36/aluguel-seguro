@@ -62,7 +62,7 @@
 <nav><a href="/">← Cadastro de imóvel</a> · <a href="/cadastro-contrato.html">Cadastro de contrato →</a></nav>
 
 <script>
-  var API = 'http://127.0.0.1:5000';
+  var API = ''; // mesma origem: funciona no notebook e no deploy
   function carregarPagamentos() {
     fetch(API + '/api/pagamentos').then(function (r) { return r.json(); }).then(function (dados) {
       var ul = document.getElementById('pagamentos');
