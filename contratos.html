@@ -5,35 +5,61 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aluguel Seguro — Contratos</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
-  h1 { font-size: 1.4rem; }
-  .aviso { background: #fff7e6; border: 1px solid #e6c87a; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
-  ul { padding-left: 1.2rem; }
-  li { margin-bottom: .8rem; }
-  nav { margin-top: 2rem; font-size: .95rem; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #1f2430; }
+  .topo { background: #1f3a5f; color: #fff; padding: 1rem 1.5rem; }
+  .topo h1 { margin: 0; font-size: 1.3rem; }
+  .topo p { margin: .25rem 0 0; opacity: .85; font-size: .9rem; }
+  main { max-width: 720px; margin: 1.5rem auto; padding: 0 1rem; }
+  .aviso { background: #fff7e6; border: 1px solid #e6c87a; border-radius: 10px; padding: .8rem 1rem; font-size: .9rem; margin-bottom: 1rem; }
+  .card { background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; padding: 1rem 1.2rem; margin-bottom: 1rem; }
+  .card .valor { font-size: 1.4rem; font-weight: 700; }
+  .card .periodo { color: #555; margin: .3rem 0; }
+  .badge { display: inline-block; padding: .15rem .6rem; border-radius: 999px; font-size: .8rem; font-weight: 600; background: #fff3cd; color: #7a5b00; }
+  .badge.assinado { background: #d4edda; color: #155724; }
+  .badge.encerrado { background: #e2e3e5; color: #383d41; }
+  .acoes { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .8rem; }
+  .btn { display: inline-block; padding: .55rem .9rem; border-radius: 8px; border: 1px solid #1f3a5f; background: #1f3a5f; color: #fff; text-decoration: none; font-size: .9rem; cursor: pointer; }
+  .btn.secundario { background: #fff; color: #1f3a5f; }
+  .govbr { border-top: 1px solid #eee; margin-top: 1rem; padding-top: .8rem; font-size: .9rem; }
+  .govbr label { display: block; margin: .4rem 0 .2rem; color: #555; }
+  .govbr input[type="text"], .govbr input[type="file"] { width: 100%; padding: .5rem; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; }
+  nav { margin: 1.5rem 0; }
+  nav a { color: #1f3a5f; }
+  .vazio { background: #fff; border: 1px dashed #ccc; border-radius: 12px; padding: 2rem; text-align: center; color: #666; }
 </style>
 </head>
 <body>
-<h1>Contratos</h1>
+<header class="topo"><h1>Contratos</h1><p>Contratos de locação, PDF e assinatura no gov.br</p></header>
+<main>
 <p class="aviso">O PDF é o rascunho para assinatura no gov.br. Depois de assinado, guarde o PDF assinado e o código de validação do gov.br no contrato.</p>
-<ul id="contratos"><li>Carregando...</li></ul>
+<div id="contratos"><p>Carregando...</p></div>
 <nav><a href="/">← Painel</a> · <a href="/cadastro-contrato.html">+ Novo contrato</a></nav>
+</main>
 <script>
-  var API = ''; // mesma origem: funciona no notebook e no deploy
+  var API = '';
+  function brl(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+  function dataBR(d) { if (!d) return ''; var p = String(d).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : d; }
   fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
-    var ul = document.getElementById('contratos');
-    if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhum contrato ainda.</li>'; return; }
-    ul.innerHTML = dados.map(function (c) {
-      return '<li>R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + ' · ' + c.status +
-        ' — <a href="' + API + '/api/contratos/' + c.id + '/pdf">Baixar PDF</a>' +
-        '<br>PDF assinado no gov.br: <input type="file" accept=".pdf" data-id="' + c.id + '" class="pdf">' +
-        ' Código gov.br: <input data-id="' + c.id + '" class="cod" placeholder="código de validação">' +
-        ' <button data-id="' + c.id + '" class="enviar">Enviar assinatura</button></li>';
+    var el = document.getElementById('contratos');
+    if (!Array.isArray(dados) || !dados.length) { el.innerHTML = '<div class="vazio">Nenhum contrato ainda.<br><br><a class="btn" href="/cadastro-contrato.html">+ Novo contrato</a></div>'; return; }
+    el.innerHTML = dados.map(function (c) {
+      return '<div class="card">' +
+        '<span class="badge ' + (c.status || '') + '">' + (c.status || 'rascunho') + '</span>' +
+        '<div class="valor">' + brl(c.valor) + ' / mês</div>' +
+        '<div class="periodo">' + dataBR(c.inicio) + ' a ' + dataBR(c.fim) + '</div>' +
+        '<div class="acoes"><a class="btn" href="' + API + '/api/contratos/' + c.id + '/pdf">Baixar PDF</a></div>' +
+        '<div class="govbr"><strong>Assinatura no gov.br</strong>' +
+        '<label>PDF assinado</label><input type="file" accept=".pdf" data-id="' + c.id + '" class="pdf">' +
+        '<label>Código de validação gov.br</label><input type="text" data-id="' + c.id + '" class="cod" placeholder="código de validação">' +
+        '<div class="acoes"><button class="btn secundario enviar" data-id="' + c.id + '">Enviar assinatura</button></div></div>' +
+        '</div>';
     }).join('');
-    ul.querySelectorAll('button.enviar').forEach(function (b) {
+    el.querySelectorAll('button.enviar').forEach(function (b) {
       b.addEventListener('click', function () {
-        var pdf = ul.querySelector('input.pdf[data-id="' + b.dataset.id + '"]');
-        var cod = ul.querySelector('input.cod[data-id="' + b.dataset.id + '"]');
+        var pdf = el.querySelector('input.pdf[data-id="' + b.dataset.id + '"]');
+        var cod = el.querySelector('input.cod[data-id="' + b.dataset.id + '"]');
+        if (!pdf.files[0]) { alert('Escolha o PDF assinado no gov.br.'); return; }
+        if (!cod.value.trim()) { alert('Digite o código de validação do gov.br.'); return; }
         var fd = new FormData();
         fd.append('pdf_assinado', pdf.files[0]);
         fd.append('govbr_codigo', cod.value);
@@ -41,7 +67,7 @@
       });
     });
   }).catch(function () {
-    document.getElementById('contratos').innerHTML = '<li>Backend desligado: rode backend/server.py.</li>';
+    document.getElementById('contratos').innerHTML = '<div class="vazio">Backend desligado: rode backend/server.py.</div>';
   });
 </script>
 </body>

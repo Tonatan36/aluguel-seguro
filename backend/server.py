@@ -945,7 +945,7 @@ def baixar_pdf_contrato(contrato_id):
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
-                    "select id, valor, inicio, fim, status from contratos where id=%s",
+                    "select * from contratos where id=%s",
                     (contrato_id,),
                 )
                 contrato = cur.fetchone()
