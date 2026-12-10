@@ -14,12 +14,13 @@
   --borda: #dbe2ea;
 }
 * { box-sizing: border-box; }
-body { background: var(--fundo) !important; color: var(--texto); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0 !important; line-height: 1.5; }
+body { background: var(--fundo) !important; color: var(--texto); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0 !important; max-width: none !important; width: 100% !important; padding: 0 !important; line-height: 1.5; }
 h1, h2, h3 { color: var(--azul); margin-top: 0; }
 a { color: var(--azul-claro); text-decoration: none; }
 a:hover { text-decoration: underline; }
 /* Barra superior */
-.topo { background: linear-gradient(90deg, var(--azul-escuro), var(--azul)); color: #fff; padding: 1rem 1.5rem; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+.topo { background: linear-gradient(90deg, var(--azul-escuro), var(--azul)); color: #fff; padding: 1rem 1.5rem; box-shadow: 0 2px 8px rgba(0,0,0,.15); width: 100% !important; max-width: none !important; }
+.topo .marca, .topo .slogan, .topo .menu { max-width: 860px; margin-left: auto; margin-right: auto; }
 .topo .marca { font-size: 1.25rem; font-weight: 800; letter-spacing: .02em; }
 .topo .marca span { color: #7dd3a8; }
 .topo .slogan { font-size: .85rem; opacity: .85; margin-top: .15rem; }
@@ -55,3 +56,11 @@ form, .card, .cartao {
 .secao { background: #fff; border: 1px solid var(--borda); border-radius: 14px; padding: 1.2rem 1.4rem; margin-top: 1.2rem; }
 .secao h2 { font-size: 1.05rem; margin-bottom: .6rem; }
 footer.rodape { text-align: center; color: var(--cinza); font-size: .85rem; padding: 2rem 1rem; }
+/* Responsivo: celular e tela pequena */
+@media (max-width: 640px) {
+  .cards { grid-template-columns: 1fr; }
+  .topo { padding: 1rem; }
+  .menu a { padding: .4rem .6rem; font-size: .8rem; }
+  main, .container { margin: 1rem auto !important; }
+  h1 { font-size: 1.25rem; }
+}
