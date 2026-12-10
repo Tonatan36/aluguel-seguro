@@ -51,9 +51,29 @@ Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois
       <input id="multa" type="number" min="0" step="0.01" placeholder="Ex.: 10">
     </div>
     <div>
-      <label for="reajuste">Regra de reajuste</label>
-      <input id="reajuste" placeholder="Ex.: IPCA anual">
+      <label for="multa-atraso">Multa por atraso (% ao mês)</label>
+      <input id="multa-atraso" type="number" min="0" step="0.01" placeholder="Ex.: 2">
     </div>
+  </div>
+  <div class="linha">
+    <div>
+      <label for="dia">Dia do vencimento</label>
+      <input id="dia" type="number" min="1" max="31" value="10">
+    </div>
+    <div>
+      <label for="indice">Índice de reajuste anual</label>
+      <select id="indice"><option value="IPCA">IPCA</option><option value="IGP-M">IGP-M</option></select>
+    </div>
+  </div>
+  <label for="reajuste">Regra de reajuste</label>
+  <input id="reajuste" placeholder="Ex.: IPCA anual">
+  <label for="despesas">Despesas (quem paga o quê)</label>
+  <input id="despesas" placeholder="Ex.: IPTU e condomínio ordinário com o inquilino; extraordinário com o proprietário">
+  <label for="fiador-nome">Fiador — nome (se houver)</label>
+  <input id="fiador-nome">
+  <div class="linha">
+    <div><label for="fiador-cpf">Fiador — CPF</label><input id="fiador-cpf"></div>
+    <div><label for="fiador-rg">Fiador — RG</label><input id="fiador-rg"></div>
   </div>
 
   <button type="submit">Salvar contrato</button>
@@ -96,6 +116,13 @@ Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois
       inicio: document.getElementById('inicio').value,
       fim: document.getElementById('fim').value,
       multa_pct: parseFloat(document.getElementById('multa').value) || null,
+      multa_atraso_pct: parseFloat(document.getElementById('multa-atraso').value) || 2,
+      dia_vencimento: parseInt(document.getElementById('dia').value) || 10,
+      indice_reajuste: document.getElementById('indice').value,
+      despesas: document.getElementById('despesas').value.trim(),
+      fiador_nome: document.getElementById('fiador-nome').value.trim(),
+      fiador_cpf: document.getElementById('fiador-cpf').value.trim(),
+      fiador_rg: document.getElementById('fiador-rg').value.trim(),
       reajuste_regra: document.getElementById('reajuste').value.trim()
     };
     fetch(API + '/api/contratos', {

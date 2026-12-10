@@ -57,6 +57,23 @@ Se o backend estiver desligado, o formulário só mostra a prévia, sem gravar.<
     </div>
   </div>
 
+  <div class="linha">
+    <div>
+      <label for="metragem">Metragem (m²)</label>
+      <input id="metragem" name="metragem_m2" type="number" min="0" step="0.01">
+    </div>
+    <div>
+      <label for="finalidade">Finalidade</label>
+      <select id="finalidade" name="finalidade"><option value="residencial">Residencial</option><option value="comercial">Comercial</option></select>
+    </div>
+  </div>
+  <label for="comodos">Cômodos</label>
+  <input id="comodos" name="comodos" placeholder="Ex.: 2 quartos, sala, cozinha, banheiro">
+  <label for="matricula">Matrícula do imóvel</label>
+  <input id="matricula" name="matricula">
+  <label for="iptu">Inscrição do IPTU</label>
+  <input id="iptu" name="inscricao_iptu">
+
   <label for="fotos">Fotos (URLs, uma por linha — entra na vistoria depois)</label>
   <textarea id="fotos" name="fotos_url" rows="3"></textarea>
 

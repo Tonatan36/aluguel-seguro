@@ -10,6 +10,10 @@ create table if not exists proprietarios (
   email text not null unique,
   telefone text,
   cpf_cnpj text,
+  rg text,
+  estado_civil text,
+  profissao text,
+  endereco text,
   chave_pix text, -- chave Pix do proprietário: CPF, e-mail, telefone ou aleatória
   cidade text, -- cidade do recebedor, usada no BR Code do Pix
   asaas_wallet_id text, -- opcional, só se usar Asaas com split
@@ -25,6 +29,11 @@ create table if not exists imoveis (
   valor_aluguel numeric(12,2) not null,
   quartos int,
   vagas int,
+  metragem_m2 numeric(8,2),
+  comodos text,
+  matricula text,
+  inscricao_iptu text,
+  finalidade text default 'residencial', -- residencial | comercial
   fotos_url text[],
   disponivel boolean not null default true,
   criado_em timestamptz not null default now()
@@ -36,6 +45,10 @@ create table if not exists inquilinos (
   email text,
   telefone text,
   cpf text,
+  rg text,
+  estado_civil text,
+  profissao text,
+  endereco text,
   renda_mensal numeric(12,2),
   garantia_tipo text, -- fiador | seguro_fianca | caucao | sem_garantia
   garantia_detalhe text,
@@ -51,6 +64,13 @@ create table if not exists contratos (
   inicio date not null,
   fim date not null,
   multa_pct numeric(5,2),
+  multa_atraso_pct numeric(5,2) default 2,
+  dia_vencimento int default 10,
+  indice_reajuste text default 'IPCA',
+  despesas text,
+  fiador_nome text,
+  fiador_cpf text,
+  fiador_rg text,
   reajuste_regra text,
   pdf_url text,
   govbr_codigo_validacao text,

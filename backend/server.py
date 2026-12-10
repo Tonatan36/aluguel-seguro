@@ -196,13 +196,17 @@ def criar_proprietario():
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
                     "insert into proprietarios "
-                    "(nome, email, telefone, cpf_cnpj, chave_pix, cidade) "
-                    "values (%s, %s, %s, %s, %s, %s) returning id",
+                    "(nome, email, telefone, cpf_cnpj, rg, estado_civil, profissao, endereco, chave_pix, cidade) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
                     (
                         nome,
                         email,
                         dados.get("telefone") or None,
                         dados.get("cpf_cnpj") or None,
+                        dados.get("rg") or None,
+                        dados.get("estado_civil") or None,
+                        dados.get("profissao") or None,
+                        dados.get("endereco") or None,
                         (dados.get("chave_pix") or "").strip() or None,
                         dados.get("cidade") or None,
                     ),
@@ -257,8 +261,8 @@ def criar_imovel():
                 cur.execute(
                     "insert into imoveis "
                     "(proprietario_id, endereco, cidade, uf, valor_aluguel, "
-                    " quartos, vagas, fotos_url) "
-                    "values (%s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
+                    " quartos, vagas, metragem_m2, comodos, matricula, inscricao_iptu, finalidade, fotos_url) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
                     (
                         proprietario_id,
                         endereco,
@@ -267,6 +271,11 @@ def criar_imovel():
                         valor,
                         dados.get("quartos") or None,
                         dados.get("vagas") or None,
+                        dados.get("metragem_m2") or None,
+                        dados.get("comodos") or None,
+                        dados.get("matricula") or None,
+                        dados.get("inscricao_iptu") or None,
+                        dados.get("finalidade") or "residencial",
                         fotos or None,
                     ),
                 )
@@ -319,14 +328,18 @@ def criar_inquilino():
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
                     "insert into inquilinos "
-                    "(nome, email, telefone, cpf, renda_mensal, "
+                    "(nome, email, telefone, cpf, rg, estado_civil, profissao, endereco, renda_mensal, "
                     " garantia_tipo, garantia_detalhe) "
-                    "values (%s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
                     (
                         nome,
                         dados.get("email") or None,
                         dados.get("telefone") or None,
                         dados.get("cpf") or None,
+                        dados.get("rg") or None,
+                        dados.get("estado_civil") or None,
+                        dados.get("profissao") or None,
+                        dados.get("endereco") or None,
                         renda,
                         dados.get("garantia_tipo") or None,
                         dados.get("garantia_detalhe") or None,
@@ -350,9 +363,7 @@ def listar_contratos():
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
-                    "select id, imovel_id, inquilino_id, proprietario_id, valor, "
-                    "inicio, fim, multa_pct, status, criado_em from contratos "
-                    "order by criado_em desc limit 50"
+                    "select * from contratos order by criado_em desc limit 50"
                 )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
@@ -390,8 +401,9 @@ def criar_contrato():
                 cur.execute(
                     "insert into contratos "
                     "(imovel_id, inquilino_id, proprietario_id, valor, inicio, "
-                    " fim, multa_pct, reajuste_regra) "
-                    "values (%s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
+                    " fim, multa_pct, multa_atraso_pct, dia_vencimento, indice_reajuste, despesas, "
+                    " fiador_nome, fiador_cpf, fiador_rg, reajuste_regra) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
                     (
                         imovel_id,
                         inquilino_id,
@@ -400,6 +412,13 @@ def criar_contrato():
                         inicio,
                         fim,
                         multa,
+                        dados.get("multa_atraso_pct") or 2,
+                        dados.get("dia_vencimento") or 10,
+                        dados.get("indice_reajuste") or "IPCA",
+                        dados.get("despesas") or None,
+                        dados.get("fiador_nome") or None,
+                        dados.get("fiador_cpf") or None,
+                        dados.get("fiador_rg") or None,
                         dados.get("reajuste_regra") or None,
                     ),
                 )

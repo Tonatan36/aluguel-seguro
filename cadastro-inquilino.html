@@ -47,7 +47,22 @@ A connection string fica só no <code>.env</code> local, nunca nesta página.</p
     </div>
   </div>
 
-  <label for="garantia">Tipo de garantia</label>
+  <div class="linha">
+    <div>
+      <label for="rg">RG</label>
+      <input id="rg" name="rg">
+    </div>
+    <div>
+      <label for="estado">Estado civil</label>
+      <input id="estado" name="estado_civil">
+    </div>
+  </div>
+  <label for="profissao">Profissão</label>
+  <input id="profissao" name="profissao">
+  <label for="endereco">Endereço</label>
+  <input id="endereco" name="endereco">
+
+  <label for="garantia">Tipo de garantia (só uma por contrato)</label>
   <select id="garantia" name="garantia_tipo">
     <option value="">Selecione</option>
     <option value="fiador">Fiador</option>

@@ -30,6 +30,14 @@
   <input id="telefone">
   <label for="cpf">CPF/CNPJ</label>
   <input id="cpf">
+  <label for="rg">RG</label>
+  <input id="rg">
+  <label for="estado">Estado civil</label>
+  <input id="estado" placeholder="solteiro(a), casado(a)...">
+  <label for="profissao">Profissão</label>
+  <input id="profissao">
+  <label for="endereco">Endereço</label>
+  <input id="endereco">
   <label for="chave">Chave Pix * (CPF, e-mail, telefone ou aleatória)</label>
   <input id="chave" required>
   <label for="cidade">Cidade *</label>
@@ -63,6 +71,10 @@
         email: document.getElementById('email').value,
         telefone: document.getElementById('telefone').value,
         cpf_cnpj: document.getElementById('cpf').value,
+        rg: document.getElementById('rg').value,
+        estado_civil: document.getElementById('estado').value,
+        profissao: document.getElementById('profissao').value,
+        endereco: document.getElementById('endereco').value,
         chave_pix: document.getElementById('chave').value,
         cidade: document.getElementById('cidade').value
       })
