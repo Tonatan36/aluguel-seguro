@@ -6,6 +6,8 @@
 <link rel="stylesheet" href="/estilos.css">
 </head>
 <body>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div></header>
+
 <h1>Área do inquilino</h1>
 <p>Veja seu contrato, pague o Pix e envie o comprovante. Link por contrato, sem login.</p>
 <div id="conteudo">Carregando...</div>
@@ -31,5 +33,6 @@ else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); })
   });
 }).catch(function () { document.getElementById('conteudo').textContent = 'Não foi possível carregar. Confira se o backend está rodando.'; });
 </script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
 </body>
 </html>

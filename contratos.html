@@ -30,12 +30,14 @@
 <link rel="stylesheet" href="/estilos.css">
 </head>
 <body>
-<header class="topo"><h1>Contratos</h1><p>Contratos de locação, PDF e assinatura no gov.br</p></header>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu"><a href="/">Painel</a><a href="/cadastro-imovel.html">Imóveis</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><a href="/vistoria.html">Vistoria</a></nav></header>
+<main><h1>Contratos</h1><p>Contratos de locação, PDF e assinatura no gov.br</p>
 <main>
 <p class="aviso">O PDF é o rascunho para assinatura no gov.br. Depois de assinado, guarde o PDF assinado e o código de validação do gov.br no contrato.</p>
 <div id="contratos"><p>Carregando...</p></div>
-<nav><a href="/">← Painel</a> · <a href="/cadastro-contrato.html">+ Novo contrato</a></nav>
+<nav><a href="/cadastro-contrato.html">+ Novo contrato</a></nav>
 </main>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
 <script>
   var API = '';
   function brl(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }

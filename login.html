@@ -6,6 +6,8 @@
 <link rel="stylesheet" href="/estilos.css">
 </head>
 <body>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div></header>
+
 <h1>Aluguel Seguro</h1>
 <p>Área do proprietário. A senha é a <code>APP_PASSWORD</code> do <code>.env</code> local. Sem ela configurada, o login fica desativado no modo local.</p>
 <form id="f"><label>Senha<input id="senha" type="password" required></label><button>Entrar</button> <span id="s"></span></form>
@@ -17,5 +19,6 @@ document.getElementById('f').addEventListener('submit', function (e) {
     .then(function (res) { if (res.ok) location.href = '/'; else document.getElementById('s').textContent = ' Senha incorreta.'; });
 });
 </script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
 </body>
 </html>

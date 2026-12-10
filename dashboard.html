@@ -19,40 +19,32 @@
 <link rel="stylesheet" href="/estilos.css">
 </head>
 <body>
-<h1>Aluguel Seguro — Painel</h1>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu"><a href="/">Painel</a><a href="/cadastro-imovel.html">Imóveis</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><a href="/vistoria.html">Vistoria</a></nav></header>
+
+<main><h1>Painel</h1>
 <p class="aviso" id="aviso">Painel do mês, lido do Neon pelo backend local.</p>
 
 <div class="cards">
-  <div class="card">Imóveis<b id="imoveis">—</b></div>
-  <div class="card">Inquilinos<b id="inquilinos">—</b></div>
-  <div class="card">Contratos assinados<b id="contratos">—</b></div>
-  <div class="card">A receber no mês<b id="a-receber">—</b></div>
-  <div class="card">Recebido no mês<b id="recebido">—</b></div>
-  <div class="card">Em atraso<b id="atrasado">—</b></div>
+  <div class="card"><span class="rotulo">Imóveis</span><b id="imoveis">—</b></div>
+  <div class="card"><span class="rotulo">Inquilinos</span><b id="inquilinos">—</b></div>
+  <div class="card"><span class="rotulo">Contratos assinados</span><b id="contratos">—</b></div>
+  <div class="card"><span class="rotulo">A receber no mês</span><b id="a-receber">—</b></div>
+  <div class="card"><span class="rotulo">Recebido no mês</span><b id="recebido">—</b></div>
+  <div class="card"><span class="rotulo">Em atraso</span><b id="atrasado">—</b></div>
 </div>
 
-<h2>Próximos vencimentos (7 dias)</h2>
+<section class="secao"><h2>Próximos vencimentos (7 dias)</h2>
 <ul id="vencimentos"><li>Carregando...</li></ul>
 
-<h2>Contratos vencendo (30 dias)</h2>
+</section><section class="secao"><h2>Contratos vencendo (30 dias)</h2>
 <ul id="vencendo"><li>Carregando...</li></ul>
 
-<h2>Linha do tempo (recente)</h2>
-<ul id="timeline"><li>Carregando...</li></ul>
-
-<nav>
-  <a href="/cadastro-proprietario.html">+ Proprietário</a>
-  <a href="/cadastro-imovel.html">+ Imóvel</a>
-  <a href="/cadastro-inquilino.html">+ Inquilino</a>
-  <a href="/cadastro-contrato.html">+ Contrato</a>
-  <a href="/contratos.html">Contratos / PDF</a>
-  <a href="/pagamentos.html">Pagamentos</a>
-  <a href="/vistoria.html">Vistoria</a>
-</nav>
+</section><section class="secao"><h2>Linha do tempo (recente)</h2>
+<ul id="timeline"><li>Carregando...</li></ul></section></main>
 
 <script>
   var API = ''; // mesma origem: funciona no notebook e no deploy
-  function br(v) { return 'R$ ' + parseFloat(v || 0).toFixed(2); }
+  function br(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
   fetch(API + '/api/dashboard').then(function (r) { return r.json(); }).then(function (d) {
     if (d.erro) throw new Error(d.erro);
     document.getElementById('imoveis').textContent = d.imoveis;
@@ -79,5 +71,6 @@
       : '<li>Nada registrado ainda.</li>';
   });
 </script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
 </body>
 </html>
