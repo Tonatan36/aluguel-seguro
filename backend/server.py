@@ -19,7 +19,7 @@ from werkzeug.utils import secure_filename
 
 import qrcode
 
-from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca
+from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca  # noqa: F401 - Asaas é opcional
 from pdf_contrato import gerar_pdf_contrato
 from pix import gerar_copia_e_cola, gerar_txid
 
@@ -27,7 +27,42 @@ ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
 app = Flask(__name__, static_folder=str(ROOT), static_url_path="")
-CORS(app)
+app.secret_key = os.environ.get("APP_SECRET", "aluguel-seguro-mvp-local")
+CORS(app, supports_credentials=True)
+
+UPLOADS = ROOT / "backend" / "uploads"
+UPLOADS.mkdir(parents=True, exist_ok=True)
+
+
+def _login_obrigatorio():
+    """Login só quando APP_PASSWORD está no .env; sem senha, modo aberto (local)."""
+    senha = os.environ.get("APP_PASSWORD", "").strip()
+    if not senha:
+        return False
+    from flask import session
+
+    return session.get("logado") != True  # noqa: E712
+
+
+@app.before_request
+def _proteger():
+    from flask import request, session
+
+    if request.path.startswith("/api/") and request.path not in (
+        "/api/login",
+        "/api/health",
+        "/api/webhooks/asaas",
+    ):
+        # Área do inquilino é por link do contrato, sem login do proprietário.
+        if request.path.startswith("/api/inquilino/"):
+            return None
+        if _login_obrigatorio():
+            return jsonify({"erro": "Faça login primeiro"}), 401
+
+
+@app.get("/uploads/<nome>")
+def servir_upload(nome):
+    return send_from_directory(str(UPLOADS), secure_filename(nome))
 
 
 def get_conn():
@@ -47,6 +82,92 @@ def health():
         return jsonify({"ok": True, "banco": "neon"})
     except Exception as exc:  # noqa: BLE001 - erro vai para a tela, mão na massa
         return jsonify({"ok": False, "erro": str(exc)}), 500
+
+
+@app.post("/api/login")
+def login():
+    from flask import session
+
+    dados = request.get_json(silent=True) or {}
+    senha = os.environ.get("APP_PASSWORD", "").strip()
+    if not senha:
+        return jsonify({"ok": True, "aviso": "Sem APP_PASSWORD no .env — login desativado"}), 200
+    if (dados.get("senha") or "") == senha:
+        session["logado"] = True
+        return jsonify({"ok": True})
+    return jsonify({"erro": "Senha incorreta"}), 401
+
+
+@app.get("/api/me")
+def me():
+    from flask import session
+
+    return jsonify({"logado": bool(session.get("logado")) or not os.environ.get("APP_PASSWORD", "").strip()})
+
+
+@app.post("/api/logout")
+def logout():
+    from flask import session
+
+    session.clear()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/inquilino/<contrato_id>")
+def area_inquilino(contrato_id):
+    """Área do inquilino por link do contrato: só leitura do contrato e das cobranças."""
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select * from contratos where id=%s", (contrato_id,))
+                contrato = cur.fetchone()
+                if not contrato:
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                cur.execute(
+                    "select id, vencimento, valor, meio, txid, status, pago_em "
+                    "from pagamentos where contrato_id=%s order by vencimento",
+                    (contrato_id,),
+                )
+                pagamentos = cur.fetchall()
+        return jsonify({"contrato": contrato, "pagamentos": pagamentos})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/webhooks/asaas")
+def webhook_asaas():
+    """Webhook Asaas (opcional): marca pago quando o pagamento é recebido/confirmado."""
+    token = os.environ.get("ASAAS_WEBHOOK_TOKEN", "").strip()
+    if token and request.headers.get("asaas-access-token") != token:
+        return jsonify({"erro": "Token inválido"}), 401
+    dados = request.get_json(silent=True) or {}
+    evento = dados.get("event", "")
+    pagamento_asaas = dados.get("payment", {}) or {}
+    charge_id = pagamento_asaas.get("id")
+    if evento not in ("PAYMENT_RECEIVED", "PAYMENT_CONFIRMED") or not charge_id:
+        return jsonify({"ok": True, "ignorado": True})
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "update pagamentos set status='pago', pago_em=now() "
+                    "where asaas_charge_id=%s returning id, contrato_id, valor",
+                    (charge_id,),
+                )
+                row = cur.fetchone()
+                if row:
+                    cur.execute(
+                        "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
+                        "values (%s, 'pagamento', %s, 'asaas-webhook')",
+                        (
+                            row["contrato_id"],
+                            f"Pagamento confirmado pelo Asaas: R$ {float(row['valor']):.2f}",
+                        ),
+                    )
+            conn.commit()
+        return jsonify({"ok": True})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
 
 
 @app.get("/api/proprietarios")
@@ -697,6 +818,66 @@ def criar_vistoria():
                 )
             conn.commit()
         return jsonify({"ok": True, "id": str(vistoria["id"])}), 201
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/vistorias/<vistoria_id>/fotos")
+def enviar_fotos_vistoria(vistoria_id):
+    arquivos = request.files.getlist("fotos")
+    if not arquivos:
+        return jsonify({"erro": "Envie ao menos uma foto"}), 400
+    try:
+        urls = []
+        for arquivo in arquivos:
+            if not arquivo.filename:
+                continue
+            nome = f"{vistoria_id}-{secure_filename(arquivo.filename)}"
+            (UPLOADS / nome).write_bytes(arquivo.read())
+            urls.append(f"/uploads/{nome}")
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "update vistorias set fotos_url = coalesce(fotos_url, '{}') || %s::text[] "
+                    "where id=%s returning id",
+                    (urls, vistoria_id),
+                )
+                if not cur.fetchone():
+                    return jsonify({"erro": "Vistoria não encontrada"}), 404
+            conn.commit()
+        return jsonify({"ok": True, "fotos": urls})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/contratos/<contrato_id>/assinatura")
+def enviar_assinatura(contrato_id):
+    arquivo = request.files.get("pdf_assinado")
+    codigo = (request.form.get("govbr_codigo") or "").strip()
+    if not arquivo or not arquivo.filename.lower().endswith(".pdf"):
+        return jsonify({"erro": "Envie o PDF assinado no gov.br"}), 400
+    try:
+        nome = f"contrato-{contrato_id[:8]}-assinado.pdf"
+        (UPLOADS / nome).write_bytes(arquivo.read())
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "update contratos set pdf_url=%s, govbr_codigo_validacao=%s, "
+                    "status='assinado', assinado_em=now() where id=%s returning id",
+                    (f"/uploads/{nome}", codigo or None, contrato_id),
+                )
+                if not cur.fetchone():
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                cur.execute(
+                    "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
+                    "values (%s, 'contrato_assinado', %s, 'app')",
+                    (
+                        contrato_id,
+                        f"Contrato assinado no gov.br — código {codigo or 'sem código informado'}",
+                    ),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "pdf": f"/uploads/{nome}"})
     except Exception as exc:  # noqa: BLE001
         return jsonify({"erro": str(exc)}), 500
 

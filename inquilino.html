@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Área do inquilino</title>
+<style>body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:640px;padding:0 1rem}ul{padding-left:1.2rem}li{margin-bottom:.6rem}img{max-width:220px}</style>
+</head>
+<body>
+<h1>Área do inquilino</h1>
+<p>Veja seu contrato, pague o Pix e envie o comprovante. Link por contrato, sem login.</p>
+<div id="conteudo">Carregando...</div>
+<script>
+var API = 'http://127.0.0.1:5000';
+var id = new URLSearchParams(location.search).get('contrato');
+if (!id) document.getElementById('conteudo').textContent = 'Falta o contrato na URL: inquilino.html?contrato=ID';
+else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); }).then(function (d) {
+  var c = d.contrato;
+  var html = '<p>Contrato: R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + ' · ' + c.status + '</p><h2>Cobranças</h2><ul>' +
+    d.pagamentos.map(function (p) {
+      return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + p.status +
+        (p.txid ? '<br><img src="' + API + '/api/pagamentos/' + p.id + '/pix/qr.png"><br><a href="' + API + '/api/pagamentos/' + p.id + '/pix">Pix Copia e Cola</a>' : '') +
+        ' <input type="file" data-id="' + p.id + '" class="comp"></li>';
+    }).join('') + '</ul>';
+  document.getElementById('conteudo').innerHTML = html;
+  document.querySelectorAll('input.comp').forEach(function (inp) {
+    inp.addEventListener('change', function () {
+      var fd = new FormData(); fd.append('comprovante', inp.files[0]);
+      fetch(API + '/api/pagamentos/' + inp.dataset.id + '/comprovante', { method: 'POST', body: fd }).then(function () { alert('Comprovante enviado. O proprietário vai confirmar o recebimento.'); });
+    });
+  });
+});
+</script>
+</body>
+</html>

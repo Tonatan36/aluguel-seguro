@@ -25,8 +25,21 @@
     if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhum contrato ainda.</li>'; return; }
     ul.innerHTML = dados.map(function (c) {
       return '<li>R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + ' · ' + c.status +
-        ' — <a href="' + API + '/api/contratos/' + c.id + '/pdf">Baixar PDF</a></li>';
+        ' — <a href="' + API + '/api/contratos/' + c.id + '/pdf">Baixar PDF</a>' +
+        '<br>PDF assinado no gov.br: <input type="file" accept=".pdf" data-id="' + c.id + '" class="pdf">' +
+        ' Código gov.br: <input data-id="' + c.id + '" class="cod" placeholder="código de validação">' +
+        ' <button data-id="' + c.id + '" class="enviar">Enviar assinatura</button></li>';
     }).join('');
+    ul.querySelectorAll('button.enviar').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var pdf = ul.querySelector('input.pdf[data-id="' + b.dataset.id + '"]');
+        var cod = ul.querySelector('input.cod[data-id="' + b.dataset.id + '"]');
+        var fd = new FormData();
+        fd.append('pdf_assinado', pdf.files[0]);
+        fd.append('govbr_codigo', cod.value);
+        fetch(API + '/api/contratos/' + b.dataset.id + '/assinatura', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (j) { alert(j.ok ? 'Assinatura guardada, contrato marcado como assinado.' : 'Erro: ' + (j.erro || '')); location.reload(); });
+      });
+    });
   }).catch(function () {
     document.getElementById('contratos').innerHTML = '<li>Backend desligado: rode backend/server.py.</li>';
   });

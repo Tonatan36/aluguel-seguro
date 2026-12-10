@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Login</title>
+<style>body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:420px;padding:0 1rem}input{width:100%;box-sizing:border-box;margin-top:.3rem;padding:.55rem;border:1px solid #b8bec9;border-radius:6px}button{margin-top:1rem;background:#3b4bd8;color:#fff;border:0;border-radius:8px;padding:.7rem 1.4rem;cursor:pointer}</style>
+</head>
+<body>
+<h1>Aluguel Seguro</h1>
+<p>Área do proprietário. A senha é a <code>APP_PASSWORD</code> do <code>.env</code> local. Sem ela configurada, o login fica desativado no modo local.</p>
+<form id="f"><label>Senha<input id="senha" type="password" required></label><button>Entrar</button> <span id="s"></span></form>
+<script>
+document.getElementById('f').addEventListener('submit', function (e) {
+  e.preventDefault();
+  fetch('http://127.0.0.1:5000/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ senha: document.getElementById('senha').value }) })
+    .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    .then(function (res) { if (res.ok) location.href = '/'; else document.getElementById('s').textContent = ' Senha incorreta.'; });
+});
+</script>
+</body>
+</html>

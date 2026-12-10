@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>Vistoria</h1>
-<p class="aviso" id="aviso">Vistoria de entrada ou de saída, ligada ao contrato. As fotos entram como URLs por enquanto; upload de foto fica para depois.</p>
+<p class="aviso" id="aviso">Vistoria de entrada ou de saída, ligada ao contrato. Dá para enviar fotos do celular/computador e também colar URLs.</p>
 
 <form id="form-vistoria">
   <label for="contrato">Contrato *</label>
@@ -36,6 +36,9 @@
 
   <label for="fotos">Fotos (URLs, uma por linha)</label>
   <textarea id="fotos" rows="3"></textarea>
+
+  <label for="arquivos">Ou envie fotos do aparelho</label>
+  <input id="arquivos" type="file" accept="image/*" multiple>
 
   <label for="obs">Observações</label>
   <textarea id="obs" rows="3" placeholder="Estado do imóvel, itens, avarias..."></textarea>
@@ -56,7 +59,8 @@
       var ul = document.getElementById('vistorias');
       if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhuma vistoria ainda.</li>'; return; }
       ul.innerHTML = dados.map(function (v) {
-        return '<li>Vistoria de ' + v.tipo + ' · ' + (v.observacoes || 'sem observações') + '</li>';
+        var fotos = (v.fotos_url || []).map(function (u) { return '<br><a href="' + u + '" target="_blank">Foto</a>'; }).join('');
+        return '<li>Vistoria de ' + v.tipo + ' · ' + (v.observacoes || 'sem observações') + fotos + '</li>';
       }).join('');
     });
   }
@@ -86,6 +90,16 @@
       body: JSON.stringify(dados)
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      var arqs = document.getElementById('arquivos').files;
+      if (arqs.length) {
+        var fd = new FormData();
+        for (var i = 0; i < arqs.length; i++) fd.append('fotos', arqs[i]);
+        return fetch(API + '/api/vistorias/' + res.j.id + '/fotos', { method: 'POST', body: fd }).then(function () {
+          statusEl.textContent = ' Vistoria salva no Neon, com fotos.';
+          statusEl.className = 'ok';
+          carregarVistorias();
+        });
+      }
       statusEl.textContent = ' Vistoria salva no Neon.';
       statusEl.className = 'ok';
       carregarVistorias();

@@ -47,6 +47,18 @@ Não mande a connection string no chat. Ela fica só no `.env` local:
 5. Abra http://127.0.0.1:5000/ e cadastre o imóvel. O backend grava em `imoveis` e em `eventos_timeline`.
 6. Confira no Neon: `select * from imoveis;` e `select * from eventos_timeline;`
 
+## Login, área do inquilino e assinatura gov.br
+
+- Login do proprietário: `APP_PASSWORD` no `.env`; sem ela, o modo local fica aberto. Tela `login.html`.
+- Área do inquilino: `inquilino.html?contrato=ID` — vê contrato e cobranças, paga o Pix pelo QR Code e envia o comprovante, sem login.
+- Assinatura gov.br: em `contratos.html`, envie o PDF assinado + código de validação; o contrato vira `assinado` e o evento fica na timeline.
+- Vistoria com fotos: em `vistoria.html`, envie fotos do aparelho (salvas em `backend/uploads/`, ignorado pelo git) ou cole URLs.
+- Webhook Asaas (opcional): `POST /api/webhooks/asaas` marca `pago` quando o Asaas avisa `PAYMENT_RECEIVED`/`PAYMENT_CONFIRMED`. No Pix direto não há confirmação automática — o proprietário confirma após o comprovante.
+
+## Colocar no ar (deploy)
+
+O app já está pronto para deploy com `Procfile`, `render.yaml` e `Dockerfile` (gunicorn). No Render/Railway, configure as variáveis `DATABASE_URL` (Neon), `APP_PASSWORD` e `APP_SECRET`. Atenção: `backend/uploads/` é disco local — em deploy, use um storage (ex.: S3/Cloudflare R2) para fotos e comprovantes não se perderem a cada deploy.
+
 ## O que NÃO fazer no MVP
 
 - Não usar o Supabase do CRM/Casal Finanças para o aluguel.
