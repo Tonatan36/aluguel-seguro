@@ -8,6 +8,7 @@ de banco devolvem erro explicando o que falta.
 import calendar
 import hashlib
 import io
+import logging
 import os
 import threading
 from datetime import date
@@ -28,7 +29,14 @@ from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca  # noqa: F401
 from dossie import gerar_pdf_dossie
 from pdf_contrato import gerar_pdf_contrato
 from pix import gerar_copia_e_cola, gerar_txid
+from recibo import gerar_pdf_recibo
 from storage import r2_ativo, salvar_arquivo, url_publica
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logger = logging.getLogger("aluguel_seguro")
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -78,6 +86,7 @@ def _proteger():
         "/api/cadastro",
         "/api/health",
         "/api/webhooks/asaas",
+        "/api/jobs/atualizar-atrasos",
     ):
         # Área do inquilino é por link do contrato, sem login do proprietário.
         if request.path.startswith("/api/inquilino/"):
@@ -165,7 +174,7 @@ def health():
                 cur.fetchone()
         return jsonify({"ok": True, "banco": "neon"})
     except Exception as exc:  # noqa: BLE001
-        print(f"[health] erro: {exc}")
+        logger.error("[health] erro: %s", exc)
         return jsonify({"ok": False, "erro": "Sem conexão com o banco"}), 500
 
 
@@ -205,7 +214,7 @@ def cadastro():
         session["proprietario_id"] = str(proprietario["id"])
         return jsonify({"ok": True, "id": str(proprietario["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/login")
@@ -228,7 +237,7 @@ def login():
                 return jsonify({"ok": True})
             return jsonify({"erro": "E-mail ou senha incorretos"}), 401
         except Exception as exc:  # noqa: BLE001
-            print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+            logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
     # Login legado: senha única APP_PASSWORD (admin, vê tudo).
     senha_app = os.environ.get("APP_PASSWORD", "").strip()
     if not senha_app:
@@ -267,21 +276,22 @@ def area_inquilino(contrato_id):
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
-                    "select id, valor, inicio, fim, status from contratos where id=%s",
+                    "select id, valor, inicio, fim, status, pdf_url from contratos where id=%s",
                     (contrato_id,),
                 )
                 contrato = cur.fetchone()
                 if not contrato:
                     return jsonify({"erro": "Contrato não encontrado"}), 404
                 cur.execute(
-                    "select id, vencimento, valor, meio, txid, status, pago_em "
+                    "select id, vencimento, valor, meio, txid, status, pago_em, "
+                    "comprovante_hash, comprovante_nome "
                     "from pagamentos where contrato_id=%s order by vencimento",
                     (contrato_id,),
                 )
                 pagamentos = cur.fetchall()
         return jsonify({"contrato": contrato, "pagamentos": pagamentos})
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 def _pagamento_do_contrato(contrato_id, pagamento_id):
@@ -306,7 +316,7 @@ def pix_inquilino(contrato_id, pagamento_id):
             return jsonify({"erro": "Pagamento sem Pix direto (sem txid)"}), 404
         return jsonify(dados)
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/inquilino/<contrato_id>/pagamentos/<pagamento_id>/pix/qr.png")
@@ -324,7 +334,7 @@ def pix_qr_inquilino(contrato_id, pagamento_id):
         buf.seek(0)
         return send_file(buf, mimetype="image/png")
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/inquilino/<contrato_id>/pagamentos/<pagamento_id>/comprovante")
@@ -333,6 +343,99 @@ def comprovante_inquilino(contrato_id, pagamento_id):
     if not _pagamento_do_contrato(contrato_id, pagamento_id):
         return jsonify({"erro": "Pagamento não encontrado"}), 404
     return _enviar_comprovante(pagamento_id)
+
+
+def _dados_recibo(pagamento_id):
+    """Pagamento + contrato + proprietário + inquilino, para o recibo."""
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("select * from pagamentos where id=%s", (pagamento_id,))
+            pagamento = cur.fetchone()
+            if not pagamento:
+                return None
+            cur.execute("select * from contratos where id=%s", (pagamento["contrato_id"],))
+            contrato = cur.fetchone() or {}
+            cur.execute("select * from proprietarios where id=%s", (contrato.get("proprietario_id"),))
+            proprietario = cur.fetchone() or {}
+            cur.execute("select * from inquilinos where id=%s", (contrato.get("inquilino_id"),))
+            inquilino = cur.fetchone() or {}
+    return pagamento, contrato, proprietario, inquilino
+
+
+@app.get("/api/inquilino/<contrato_id>/pagamentos/<pagamento_id>/recibo.pdf")
+def recibo_inquilino(contrato_id, pagamento_id):
+    """Recibo de quitação para o inquilino, sem login (só do próprio contrato e só pago)."""
+    if not _pagamento_do_contrato(contrato_id, pagamento_id):
+        return jsonify({"erro": "Pagamento não encontrado"}), 404
+    try:
+        dados = _dados_recibo(pagamento_id)
+        if not dados or dados[0].get("status") != "pago":
+            return jsonify({"erro": "Recibo disponível só após a confirmação do pagamento"}), 404
+        pagamento, contrato, proprietario, inquilino = dados
+        pdf = gerar_pdf_recibo(pagamento, contrato, proprietario, inquilino)
+        return send_file(
+            pdf, mimetype="application/pdf", as_attachment=True,
+            download_name=f"recibo-{pagamento_id[:8]}.pdf",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.get("/api/pagamentos/<pagamento_id>/recibo.pdf")
+def recibo_proprietario(pagamento_id):
+    """Recibo de quitação para o proprietário logado (só pago, com checagem de dono)."""
+    dono = _dono_id()
+    try:
+        dados = _dados_recibo(pagamento_id)
+        if not dados:
+            return jsonify({"erro": "Pagamento não encontrado"}), 404
+        pagamento, contrato, proprietario, inquilino = dados
+        if dono and str(contrato.get("proprietario_id")) != str(dono):
+            return _sem_acesso()
+        if pagamento.get("status") != "pago":
+            return jsonify({"erro": "Recibo disponível só após a confirmação do pagamento"}), 404
+        pdf = gerar_pdf_recibo(pagamento, contrato, proprietario, inquilino)
+        return send_file(
+            pdf, mimetype="application/pdf", as_attachment=True,
+            download_name=f"recibo-{pagamento_id[:8]}.pdf",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/jobs/atualizar-atrasos")
+def job_atualizar_atrasos():
+    """Job diário: pendente vencido vira atrasado e registra evento na timeline.
+
+    Protegido por CRON_TOKEN quando a variável está definida (header
+    X-Cron-Token). Sem CRON_TOKEN no ambiente, permite sem token (modo local).
+    """
+    token = os.environ.get("CRON_TOKEN", "").strip()
+    if token and request.headers.get("X-Cron-Token") != token:
+        return jsonify({"erro": "Token inválido"}), 401
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "update pagamentos set status='atrasado' "
+                    "where status='pendente' and vencimento < current_date "
+                    "returning id, contrato_id, valor, vencimento"
+                )
+                vencidos = cur.fetchall()
+                for row in vencidos:
+                    cur.execute(
+                        "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
+                        "values (%s, 'atraso', %s, 'job')",
+                        (
+                            row["contrato_id"],
+                            f"Cobrança em atraso: R$ {float(row['valor']):.2f} vencimento {row['vencimento']}",
+                        ),
+                    )
+            conn.commit()
+        logger.info("job atualizar-atrasos: %d cobrança(s) em atraso", len(vencidos))
+        return jsonify({"ok": True, "atualizados": len(vencidos)})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/webhooks/asaas")
@@ -370,7 +473,7 @@ def webhook_asaas():
             conn.commit()
         return jsonify({"ok": True})
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/proprietarios")
@@ -392,7 +495,7 @@ def listar_proprietarios():
                     )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/proprietarios")
@@ -439,7 +542,7 @@ def criar_proprietario():
             conn.commit()
         return jsonify({"ok": True, "id": str(proprietario["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/imoveis")
@@ -463,7 +566,7 @@ def listar_imoveis():
                     )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/imoveis")
@@ -521,7 +624,7 @@ def criar_imovel():
             conn.commit()
         return jsonify({"ok": True, "id": str(imovel["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/inquilinos")
@@ -546,7 +649,7 @@ def listar_inquilinos():
                     )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/inquilinos")
@@ -594,7 +697,7 @@ def criar_inquilino():
             conn.commit()
         return jsonify({"ok": True, "id": str(inquilino["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/contratos")
@@ -614,7 +717,7 @@ def listar_contratos():
                     )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/contratos")
@@ -686,7 +789,7 @@ def criar_contrato():
             conn.commit()
         return jsonify({"ok": True, "id": str(contrato["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/pagamentos")
@@ -699,21 +802,26 @@ def listar_pagamentos():
                     cur.execute(
                         "select p.id, p.contrato_id, p.vencimento, p.valor, p.meio, "
                         "p.asaas_charge_id, p.txid, p.comprovante_hash, p.comprovante_nome, "
-                        "p.status, p.pago_em, p.criado_em from pagamentos p "
+                        "p.status, p.pago_em, p.criado_em, i.telefone as telefone_inquilino "
+                        "from pagamentos p "
                         "join contratos c on c.id = p.contrato_id "
+                        "left join inquilinos i on i.id = c.inquilino_id "
                         "where c.proprietario_id=%s order by p.vencimento asc limit 100",
                         (dono,),
                     )
                 else:
                     cur.execute(
-                        "select id, contrato_id, vencimento, valor, meio, "
-                        "asaas_charge_id, txid, comprovante_hash, comprovante_nome, "
-                        "status, pago_em, criado_em from pagamentos "
-                        "order by vencimento asc limit 100"
+                        "select p.id, p.contrato_id, p.vencimento, p.valor, p.meio, "
+                        "p.asaas_charge_id, p.txid, p.comprovante_hash, p.comprovante_nome, "
+                        "p.status, p.pago_em, p.criado_em, i.telefone as telefone_inquilino "
+                        "from pagamentos p "
+                        "left join contratos c on c.id = p.contrato_id "
+                        "left join inquilinos i on i.id = c.inquilino_id "
+                        "order by p.vencimento asc limit 100"
                     )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/pagamentos")
@@ -849,7 +957,7 @@ def criar_pagamento():
         resposta = {"ok": True, "id": str(pagamento["id"]), "asaas": asaas}
         return jsonify(resposta), 201
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/pagamentos/<pagamento_id>/pagar")
@@ -889,7 +997,7 @@ def pagar_pagamento(pagamento_id):
             conn.commit()
         return jsonify({"ok": True, "id": str(row["id"])})
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 def _copia_e_cola_pagamento(pagamento_id):
@@ -935,7 +1043,7 @@ def pix_pagamento(pagamento_id):
             return jsonify({"erro": "Pagamento sem Pix direto (sem txid)"}), 404
         return jsonify(dados)
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/pagamentos/<pagamento_id>/pix/qr.png")
@@ -950,7 +1058,7 @@ def pix_qr_pagamento(pagamento_id):
         buf.seek(0)
         return send_file(buf, mimetype="image/png")
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 def _vencimento_proximo_mes(dia_vencimento):
@@ -1034,7 +1142,7 @@ def gerar_mensais():
             conn.commit()
         return jsonify({"ok": True, "criadas": criadas, "total": len(criadas)})
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/pagamentos/<pagamento_id>/comprovante")
@@ -1078,7 +1186,7 @@ def _enviar_comprovante(pagamento_id):
             conn.commit()
         return jsonify({"ok": True, "hash": hash_comprovante})
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/timeline")
@@ -1104,7 +1212,7 @@ def listar_timeline():
                     )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/vistorias")
@@ -1129,7 +1237,7 @@ def listar_vistorias():
                     )
                 return jsonify(cur.fetchall())
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/vistorias")
@@ -1167,7 +1275,7 @@ def criar_vistoria():
             conn.commit()
         return jsonify({"ok": True, "id": str(vistoria["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/vistorias/<vistoria_id>/fotos")
@@ -1210,7 +1318,7 @@ def enviar_fotos_vistoria(vistoria_id):
             conn.commit()
         return jsonify({"ok": True, "fotos": urls})
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.post("/api/contratos/<contrato_id>/assinatura")
@@ -1255,7 +1363,7 @@ def enviar_assinatura(contrato_id):
             conn.commit()
         return jsonify({"ok": True, "pdf": url_pdf})
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/contratos/<contrato_id>/pdf")
@@ -1287,7 +1395,7 @@ def baixar_pdf_contrato(contrato_id):
             download_name=f"contrato-{contrato_id[:8]}.pdf",
         )
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/contratos/<contrato_id>/dossie.pdf")
@@ -1336,7 +1444,7 @@ def baixar_dossie_contrato(contrato_id):
             download_name=f"dossie-{contrato_id[:8]}.pdf",
         )
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/dashboard")
@@ -1405,6 +1513,14 @@ def dashboard():
                     args,
                 )
                 vencendo = cur.fetchall()
+                # Reajuste anual próximo: contrato assinado que começou há 11 a 13 meses.
+                cur.execute(
+                    f"select id, inicio, indice_reajuste from contratos where status='assinado'{f_contrato_e} "
+                    "and inicio between current_date - interval '13 months' and current_date - interval '11 months' "
+                    "order by inicio asc limit 10",
+                    args,
+                )
+                reajustes = cur.fetchall()
         return jsonify(
             {
                 "imoveis": imoveis,
@@ -1416,10 +1532,11 @@ def dashboard():
                 "atrasado": atrasado,
                 "proximos_vencimentos": proximos,
                 "contratos_vencendo": vencendo,
+                "reajustes_proximos": reajustes,
             }
         )
     except Exception as exc:  # noqa: BLE001
-        print(f"[erro] {exc}"); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 _PAGINAS = {

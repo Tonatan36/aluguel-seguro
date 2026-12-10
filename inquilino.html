@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aluguel Seguro — Área do inquilino</title>
-<style>body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:640px;padding:0 1rem}ul{padding-left:1.2rem}li{margin-bottom:.6rem}img{max-width:220px}</style>
+<style>body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:640px;padding:0 1rem}ul{padding-left:1.2rem}li{margin-bottom:.6rem}img{max-width:220px}button{margin:.2rem .2rem .2rem 0;background:#16324f;color:#fff;border:0;border-radius:8px;padding:.45rem .9rem;cursor:pointer}button:disabled{opacity:.5;cursor:default}.ok{color:#177245;font-weight:600}</style>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/estilos.css">
 </head>
@@ -15,21 +15,60 @@
 <script>
 var API = ''; // mesma origem: funciona no notebook e no deploy
 var id = new URLSearchParams(location.search).get('contrato');
+function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 if (!id) document.getElementById('conteudo').textContent = 'Falta o contrato na URL: inquilino.html?contrato=ID';
 else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); }).then(function (d) {
   if (d.erro || !d.contrato) { document.getElementById('conteudo').textContent = 'Contrato não encontrado. Confira o ID na URL: ele é o código longo da tela de Contratos, depois de /api/contratos/.'; return; }
   var c = d.contrato;
-  var html = '<p>Contrato: R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + ' · ' + c.status + '</p><h2>Cobranças</h2><ul>' +
+  var html = '<p>Contrato: R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + esc(c.inicio) + ' a ' + esc(c.fim) + ' · ' + esc(c.status) + '</p>' +
+    (c.pdf_url ? '<p><a href="' + esc(c.pdf_url) + '" target="_blank" rel="noopener">Ver contrato assinado</a></p>' : '') +
+    '<h2>Cobranças</h2><ul>' +
     d.pagamentos.map(function (p) {
-      return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + p.status +
-        (p.txid ? '<br><img src="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/pix/qr.png"><br><a href="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/pix">Pix Copia e Cola</a>' : '') +
-        ' <input type="file" data-id="' + p.id + '" class="comp"></li>';
+      var linha = '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + esc(p.vencimento) + ' · ' + esc(p.status);
+      if (p.txid) {
+        linha += '<br><img src="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/pix/qr.png">' +
+          '<br><button class="copiar-pix" data-id="' + p.id + '">Copiar Pix Copia e Cola</button>';
+      }
+      if (p.status === 'pago') {
+        linha += '<br><span class="ok">Pagamento confirmado.</span> <a href="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/recibo.pdf">Baixar recibo</a>';
+      } else if (p.comprovante_hash) {
+        linha += '<br><span class="ok">Comprovante enviado' + (p.comprovante_nome ? ' (' + esc(p.comprovante_nome) + ')' : '') + ' — aguardando confirmação.</span>';
+      } else {
+        linha += ' <input type="file" data-id="' + p.id + '" class="comp">';
+      }
+      return linha + '</li>';
     }).join('') + '</ul>';
   document.getElementById('conteudo').innerHTML = html;
+  document.querySelectorAll('button.copiar-pix').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      fetch(API + '/api/inquilino/' + id + '/pagamentos/' + btn.dataset.id + '/pix')
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          var texto = j.copia_e_cola || '';
+          function feito() { btn.textContent = 'Copiado!'; setTimeout(function () { btn.textContent = 'Copiar Pix Copia e Cola'; }, 2000); }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(texto).then(feito, function () { prompt('Copie o Pix Copia e Cola:', texto); });
+          } else { prompt('Copie o Pix Copia e Cola:', texto); }
+        });
+    });
+  });
   document.querySelectorAll('input.comp').forEach(function (inp) {
     inp.addEventListener('change', function () {
+      if (!inp.files[0]) return;
+      inp.disabled = true;
       var fd = new FormData(); fd.append('comprovante', inp.files[0]);
-      fetch(API + '/api/inquilino/' + id + '/pagamentos/' + inp.dataset.id + '/comprovante', { method: 'POST', body: fd }).then(function () { alert('Comprovante enviado. O proprietário vai confirmar o recebimento.'); });
+      fetch(API + '/api/inquilino/' + id + '/pagamentos/' + inp.dataset.id + '/comprovante', { method: 'POST', body: fd })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          var li = inp.closest('li');
+          var aviso = document.createElement('span');
+          aviso.className = 'ok';
+          aviso.textContent = j.ok ? 'Comprovante enviado (' + inp.files[0].name + ') — aguardando confirmação.' : 'Não foi possível enviar o comprovante.';
+          li.appendChild(document.createElement('br'));
+          li.appendChild(aviso);
+          if (!j.ok) inp.disabled = false;
+        })
+        .catch(function () { inp.disabled = false; });
     });
   });
 }).catch(function () { document.getElementById('conteudo').textContent = 'Não foi possível carregar. Tente novamente em instantes.'; });

@@ -28,6 +28,9 @@
 </section><section class="secao"><h2>Contratos vencendo (30 dias)</h2>
 <ul id="vencendo"><li>Carregando...</li></ul>
 
+</section><section class="secao"><h2>Reajuste anual próximo</h2>
+<ul id="reajustes"><li>Carregando...</li></ul>
+
 </section><section class="secao"><h2>Linha do tempo (recente)</h2>
 <ul id="timeline"><li>Carregando...</li></ul></section></main>
 
@@ -51,6 +54,11 @@
     c.innerHTML = d.contratos_vencendo.length
       ? d.contratos_vencendo.map(function (x) { return '<li>Contrato termina em ' + x.fim + '</li>'; }).join('')
       : '<li>Nenhum contrato vencendo nos próximos 30 dias.</li>';
+    var r = document.getElementById('reajustes');
+    var reaj = d.reajustes_proximos || [];
+    r.innerHTML = reaj.length
+      ? reaj.map(function (x) { return '<li>Contrato iniciado em ' + x.inicio + ' — perto de completar 12 meses, hora de aplicar o reajuste (' + (x.indice_reajuste || 'IPCA') + ').</li>'; }).join('')
+      : '<li>Nenhum contrato perto do reajuste anual.</li>';
   }).catch(function (err) {
     document.getElementById('aviso').textContent = 'Não foi possível conectar: ' + err.message;
   });

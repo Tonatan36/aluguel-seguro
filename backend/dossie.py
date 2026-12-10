@@ -6,13 +6,15 @@ pagamentos (com txid e hash SHA-256 do comprovante, quando houver) e os
 eventos da linha do tempo. É o material de prova para cobrança ou
 Juizado (Cláusula 9 do contrato).
 """
+from datetime import datetime
 from html import escape as _escape
 from io import BytesIO
 
+from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import cm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from pdf_contrato import _data, _v
 
@@ -48,8 +50,16 @@ def gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagam
         story.append(Paragraph(texto, estilo))
         story.append(Spacer(1, 0.3 * cm))
 
-    add("DOSSIÊ DO ALUGUEL — ALUGUEL SEGURO", titulo)
-    add("Documento gerado pelo Aluguel Seguro com os registros do aluguel: contrato, assinatura gov.br, vistorias, pagamentos com comprovantes e linha do tempo. Serve como prova da relação locatícia e dos pagamentos.")
+    # Capa: identificação do dossiê, das partes e da data de geração.
+    add("DOSSIÊ DO ALUGUEL", titulo)
+    add("Aluguel Seguro — documento probatório", subtitulo)
+    add(f"Contrato: {_texto(contrato.get('id'))}")
+    add(f"Gerado em: {datetime.now().strftime('%d/%m/%Y %H:%M')}")
+    add(f"Locador (proprietário): {_v(proprietario, 'nome')} — CPF/CNPJ {_v(proprietario, 'cpf_cnpj')}.")
+    add(f"Locatário (inquilino): {_v(inquilino, 'nome')} — CPF {_v(inquilino, 'cpf')}.")
+    add(f"Imóvel: {_v(imovel, 'endereco')}, {_v(imovel, 'cidade')}/{_v(imovel, 'uf')}. Valor mensal: {_br(contrato.get('valor'))}.")
+    add("Este documento reúne os registros do aluguel — contrato, assinatura gov.br, vistorias, pagamentos com comprovantes e linha do tempo — e serve como prova da relação locatícia e dos pagamentos.")
+    story.append(PageBreak())
 
     add("1 — Contrato", subtitulo)
     add(f"Valor mensal: {_br(contrato.get('valor'))}. Início: {_data(contrato.get('inicio'))}. Término: {_data(contrato.get('fim'))}. Status: {_texto(contrato.get('status'), 'rascunho')}.")
@@ -72,14 +82,37 @@ def gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagam
 
     add("4 — Histórico de pagamentos", subtitulo)
     if pagamentos:
+        cabecalho = ["Vencimento", "Valor", "Status", "txid", "Baixa (pago em)", "Hash SHA-256 do comprovante"]
+        linhas = [[Paragraph(f"<b>{_escape(c)}</b>", normal) for c in cabecalho]]
         for pagamento in pagamentos:
-            add(
-                f"• Vencimento {_data(pagamento.get('vencimento'))} — {_br(pagamento.get('valor'))} — meio {_texto(pagamento.get('meio'))} — status {_texto(pagamento.get('status'))}"
-                + (f" — txid {_texto(pagamento.get('txid'))}" if pagamento.get("txid") else "")
-                + (f" — pago em {_data(pagamento.get('pago_em'))}" if pagamento.get("pago_em") else "")
-                + (f" — comprovante: {pagamento.get('comprovante_nome')} (SHA-256 {pagamento.get('comprovante_hash')})" if pagamento.get("comprovante_hash") else " — sem comprovante anexado")
-                + "."
-            )
+            linhas.append([
+                Paragraph(_data(pagamento.get("vencimento")), normal),
+                Paragraph(_br(pagamento.get("valor")), normal),
+                Paragraph(_texto(pagamento.get("status")), normal),
+                Paragraph(_texto(pagamento.get("txid"), "—"), normal),
+                Paragraph(_data(pagamento.get("pago_em")) if pagamento.get("pago_em") else "—", normal),
+                Paragraph(
+                    (str(pagamento.get("comprovante_hash"))[:16] + "…") if pagamento.get("comprovante_hash") else "sem comprovante",
+                    normal,
+                ),
+            ])
+        tabela = Table(linhas, colWidths=[2.2 * cm, 2.0 * cm, 2.0 * cm, 3.8 * cm, 2.6 * cm, 3.4 * cm], repeatRows=1)
+        tabela.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#16324f")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#dbe2ea")),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eef2f6")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(tabela)
+        story.append(Spacer(1, 0.3 * cm))
+        for pagamento in pagamentos:
+            if pagamento.get("comprovante_hash"):
+                add(
+                    f"Comprovante de {_data(pagamento.get('vencimento'))}: {pagamento.get('comprovante_nome')} — "
+                    f"SHA-256 completo: {pagamento.get('comprovante_hash')}."
+                )
     else:
         add("Nenhum pagamento registrado.")
 

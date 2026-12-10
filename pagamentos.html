@@ -76,7 +76,16 @@
         var asaas = '';
         var txid = p.txid ? ' · txid ' + p.txid + ' <button class="ver-pix" data-id="' + p.id + '">Ver Pix</button>' : '';
         var comp = p.comprovante_hash ? ' · Comprovante: ' + p.comprovante_hash.slice(0, 12) + '...' : ' <input type="file" class="comp" data-id="' + p.id + '">';
-        return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + asaas + txid + comp + ' ' + btn + '</li>';
+        var recibo = p.status === 'pago' ? ' <a href="' + API + '/api/pagamentos/' + p.id + '/recibo.pdf">Baixar recibo</a>' : '';
+        var wa = '';
+        if (p.telefone_inquilino && p.status !== 'pago') {
+          var fone = String(p.telefone_inquilino).replace(/\D/g, '');
+          if (fone && !fone.startsWith('55')) fone = '55' + fone;
+          var linkInq = location.origin + '/inquilino.html?contrato=' + p.contrato_id;
+          var msg = 'Olá! Cobrança do aluguel: R$ ' + parseFloat(p.valor).toFixed(2) + ', vencimento ' + p.vencimento + '. Pague pelo link: ' + linkInq;
+          wa = ' <a href="https://wa.me/' + fone + '?text=' + encodeURIComponent(msg) + '" target="_blank" rel="noopener">Cobrar no WhatsApp</a>';
+        }
+        return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + asaas + txid + comp + ' ' + btn + recibo + wa + '</li>';
       }).join('');
       ul.querySelectorAll('button.pagar').forEach(function (b) {
         b.addEventListener('click', function () {

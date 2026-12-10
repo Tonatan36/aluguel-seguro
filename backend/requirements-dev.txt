@@ -1,0 +1,2 @@
+# Dependências só para testes — não vão para o deploy.
+pytest==8.3.4

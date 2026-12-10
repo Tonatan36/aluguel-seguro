@@ -59,6 +59,18 @@ Não mande a connection string no chat. Ela fica só no `.env` local:
 
 O app já está pronto para deploy com `Procfile`, `render.yaml` e `Dockerfile` (gunicorn). No Render/Railway, configure as variáveis `DATABASE_URL` (Neon), `APP_PASSWORD` e `APP_SECRET`. Atenção: `backend/uploads/` é disco local — em deploy, use um storage (ex.: S3/Cloudflare R2) para fotos e comprovantes não se perderem a cada deploy.
 
+## Job diário: cobranças em atraso
+
+`POST /api/jobs/atualizar-atrasos` muda cobranças `pendente` vencidas para `atrasado` e registra um evento na timeline por cobrança. Para agendar no Render (Cron Jobs, plano pago):
+1. Crie um Cron Job apontando para `https://SEU-APP.onrender.com/api/jobs/atualizar-atrasos`, método POST, todo dia de manhã (ex.: `0 9 * * *`).
+2. Defina `CRON_TOKEN` nas variáveis do Web Service com uma senha longa e aleatória, e no Cron Job envie o header `X-Cron-Token: <mesmo valor>`.
+3. Sem `CRON_TOKEN` no ambiente, o endpoint aceita sem token (só use assim no modo local).
+
+## Dossiê e recibo
+
+- Dossiê probatório: `GET /api/contratos/<id>/dossie.pdf` (proprietário logado) — capa, contrato, gov.br, vistorias, tabela de pagamentos (vencimento, txid, baixa e hash SHA-256 do comprovante) e timeline completa.
+- Recibo de quitação: liberado quando o pagamento é confirmado. Na área do inquilino aparece "Baixar recibo"; para o proprietário, `GET /api/pagamentos/<id>/recibo.pdf`.
+
 ## O que NÃO fazer no MVP
 
 - Não usar o Supabase do CRM/Casal Finanças para o aluguel.
