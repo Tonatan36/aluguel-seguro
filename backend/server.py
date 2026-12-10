@@ -6,6 +6,7 @@ e nunca no chat. Sem DATABASE_URL, o servidor sobe mas os endpoints
 de banco devolvem erro explicando o que falta.
 """
 import hashlib
+import io
 import os
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
+
+import qrcode
 
 from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca
 from pdf_contrato import gerar_pdf_contrato
@@ -473,42 +476,123 @@ def pagar_pagamento(pagamento_id):
         return jsonify({"erro": str(exc)}), 500
 
 
+def _copia_e_cola_pagamento(pagamento_id):
+    """Regera o Copia e Cola de um pagamento com Pix direto."""
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                "select p.*, c.proprietario_id, c.imovel_id from pagamentos p "
+                "join contratos c on c.id=p.contrato_id where p.id=%s",
+                (pagamento_id,),
+            )
+            pagamento = cur.fetchone()
+            if not pagamento or not pagamento.get("txid"):
+                return None
+            cur.execute(
+                "select * from proprietarios where id=%s",
+                (pagamento["proprietario_id"],),
+            )
+            proprietario = cur.fetchone() or {}
+            cur.execute(
+                "select cidade from imoveis where id=%s",
+                (pagamento["imovel_id"],),
+            )
+            imovel = cur.fetchone() or {}
+    cidade = proprietario.get("cidade") or imovel.get("cidade") or "Joao Pessoa"
+    return {
+        "txid": pagamento["txid"],
+        "copia_e_cola": gerar_copia_e_cola(
+            proprietario.get("chave_pix"),
+            proprietario.get("nome"),
+            cidade,
+            pagamento["valor"],
+            pagamento["txid"],
+        ),
+    }
+
+
 @app.get("/api/pagamentos/<pagamento_id>/pix")
 def pix_pagamento(pagamento_id):
+    try:
+        dados = _copia_e_cola_pagamento(pagamento_id)
+        if not dados:
+            return jsonify({"erro": "Pagamento sem Pix direto (sem txid)"}), 404
+        return jsonify(dados)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.get("/api/pagamentos/<pagamento_id>/pix/qr.png")
+def pix_qr_pagamento(pagamento_id):
+    try:
+        dados = _copia_e_cola_pagamento(pagamento_id)
+        if not dados:
+            return jsonify({"erro": "Pagamento sem Pix direto (sem txid)"}), 404
+        img = qrcode.make(dados["copia_e_cola"])
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        return send_file(buf, mimetype="image/png")
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"erro": str(exc)}), 500
+
+
+@app.post("/api/pagamentos/gerar-mensais")
+def gerar_mensais():
+    """Cria a cobrança do próximo mês para contratos assinados sem cobrança naquele mês."""
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
-                    "select p.*, c.proprietario_id, c.imovel_id from pagamentos p "
-                    "join contratos c on c.id=p.contrato_id where p.id=%s",
-                    (pagamento_id,),
+                    "select id, proprietario_id, valor from contratos "
+                    "where status != 'encerrado'"
                 )
-                pagamento = cur.fetchone()
-                if not pagamento or not pagamento.get("txid"):
-                    return jsonify({"erro": "Pagamento sem Pix direto (sem txid)"}), 404
-                cur.execute(
-                    "select * from proprietarios where id=%s",
-                    (pagamento["proprietario_id"],),
-                )
-                proprietario = cur.fetchone() or {}
-                cur.execute(
-                    "select cidade from imoveis where id=%s",
-                    (pagamento["imovel_id"],),
-                )
-                imovel = cur.fetchone() or {}
-        cidade = proprietario.get("cidade") or imovel.get("cidade") or "Joao Pessoa"
-        return jsonify(
-            {
-                "txid": pagamento["txid"],
-                "copia_e_cola": gerar_copia_e_cola(
-                    proprietario.get("chave_pix"),
-                    proprietario.get("nome"),
-                    cidade,
-                    pagamento["valor"],
-                    pagamento["txid"],
-                ),
-            }
-        )
+                contratos = cur.fetchall()
+                criadas = []
+                for contrato in contratos:
+                    cur.execute(
+                        "select 1 from pagamentos where contrato_id=%s "
+                        "and date_trunc('month', vencimento) = date_trunc('month', current_date + interval '1 month')",
+                        (contrato["id"],),
+                    )
+                    if cur.fetchone():
+                        continue
+                    # Vencimento: mesmo dia do mês que vem; dia 10 como padrão se o contrato não diz.
+                    cur.execute(
+                        "insert into pagamentos (contrato_id, vencimento, valor, meio) "
+                        "select %s, (date_trunc('month', current_date + interval '1 month') + interval '9 days')::date, %s, 'pix' "
+                        "returning id",
+                        (contrato["id"], contrato["valor"]),
+                    )
+                    pagamento = cur.fetchone()
+                    criadas.append(str(pagamento["id"]))
+                    # Pix direto: gera o txid já na criação mensal.
+                    cur.execute(
+                        "select chave_pix from proprietarios where id=%s",
+                        (contrato["proprietario_id"],),
+                    )
+                    prop = cur.fetchone() or {}
+                    if prop.get("chave_pix"):
+                        cur.execute(
+                            "select vencimento from pagamentos where id=%s",
+                            (pagamento["id"],),
+                        )
+                        venc = cur.fetchone()["vencimento"]
+                        txid = gerar_txid(str(pagamento["id"]), str(venc))
+                        cur.execute(
+                            "update pagamentos set txid=%s where id=%s",
+                            (txid, pagamento["id"]),
+                        )
+                    cur.execute(
+                        "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
+                        "values (%s, 'pagamento', %s, 'app')",
+                        (
+                            contrato["id"],
+                            "Cobrança mensal do próximo mês criada",
+                        ),
+                    )
+            conn.commit()
+        return jsonify({"ok": True, "criadas": criadas, "total": len(criadas)})
     except Exception as exc:  # noqa: BLE001
         return jsonify({"erro": str(exc)}), 500
 

@@ -23,6 +23,9 @@
 <h1>Pagamentos</h1>
 <p class="aviso" id="aviso">Pix direto: o dinheiro vai direto para a chave Pix do proprietário, sem gateway e sem taxa. O proprietário confirma o recebimento depois do comprovante.</p>
 <p id="pix-box" style="display:none; background:#eef7f0; border:1px solid #9dc8a8; border-radius:8px; padding:.75rem 1rem; font-size:.9rem; word-break:break-all;"></p>
+<div id="pix-qr" style="display:none; margin-top:1rem;"><img id="pix-img" alt="QR Code Pix" style="max-width:220px;"><br><button id="copiar-pix" type="button">Copiar Pix Copia e Cola</button></div>
+<button id="gerar-mensais" type="button" style="background:#177245;">Gerar cobranças do próximo mês</button>
+<span id="mensais-status" role="status"></span>
 
 <form id="form-pagamento">
   <label for="contrato">Contrato *</label>
@@ -82,7 +85,16 @@
             var box = document.getElementById('pix-box');
             box.style.display = 'block';
             box.textContent = 'Pix Copia e Cola (txid ' + j.txid + '): ' + j.copia_e_cola;
+            document.getElementById('pix-qr').style.display = 'block';
+            document.getElementById('pix-img').src = API + '/api/pagamentos/' + b.dataset.id + '/pix/qr.png';
+            document.getElementById('copiar-pix').onclick = function () { navigator.clipboard.writeText(j.copia_e_cola); };
           });
+        });
+      });
+      document.getElementById('gerar-mensais').addEventListener('click', function () {
+        fetch(API + '/api/pagamentos/gerar-mensais', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+          document.getElementById('mensais-status').textContent = ' ' + (j.total || 0) + ' cobrança(s) do próximo mês criada(s).';
+          carregarPagamentos(); carregarTimeline();
         });
       });
       ul.querySelectorAll('input.comp').forEach(function (inp) {
@@ -131,6 +143,9 @@
       if (res.j.pix_direto) {
         box.style.display = 'block';
         box.textContent = 'Pix Copia e Cola (txid ' + res.j.pix_direto.txid + '): ' + res.j.pix_direto.copia_e_cola;
+        document.getElementById('pix-qr').style.display = 'block';
+        document.getElementById('pix-img').src = API + '/api/pagamentos/' + res.j.id + '/pix/qr.png';
+        document.getElementById('copiar-pix').onclick = function () { navigator.clipboard.writeText(res.j.pix_direto.copia_e_cola); };
         statusEl.textContent = ' Pix direto gerado para o proprietário.';
       } else {
         var link = res.j.asaas && res.j.asaas.invoiceUrl ? ' Link da cobrança: ' + res.j.asaas.invoiceUrl : '';
