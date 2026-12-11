@@ -174,22 +174,23 @@ def _valor_atualizado(valor, vencimento, status, multa_atraso_pct=None):
     valor = float(valor or 0)
     if status == "pago" or not vencimento:
         return {"valor_original": round(valor, 2), "valor_atualizado": round(valor, 2),
-                "multa_juros": 0.0, "dias_atraso": 0}
+                "multa": 0.0, "juros": 0.0, "multa_juros": 0.0, "dias_atraso": 0}
     if isinstance(vencimento, str):
         vencimento = _date.fromisoformat(vencimento[:10])
     dias = (_date.today() - vencimento).days
     if dias <= 0 or status not in ("pendente", "atrasado"):
         return {"valor_original": round(valor, 2), "valor_atualizado": round(valor, 2),
-                "multa_juros": 0.0, "dias_atraso": 0}
+                "multa": 0.0, "juros": 0.0, "multa_juros": 0.0, "dias_atraso": 0}
     try:
         multa_pct = float(multa_atraso_pct) if multa_atraso_pct not in (None, "") else 2.0
     except (TypeError, ValueError):
         multa_pct = 2.0
-    multa = valor * multa_pct / 100
-    juros = valor * 0.01 * dias / 30
+    multa = round(valor * multa_pct / 100, 2)
+    juros = round(valor * 0.01 * dias / 30, 2)
     atualizado = round(valor + multa + juros, 2)
     return {"valor_original": round(valor, 2), "valor_atualizado": atualizado,
-            "multa_juros": round(atualizado - valor, 2), "dias_atraso": dias}
+            "multa": multa, "juros": juros,
+            "multa_juros": round(multa + juros, 2), "dias_atraso": dias}
 
 def _sem_acesso():
     return jsonify({"erro": "Sem acesso a esse registro"}), 403
@@ -1013,6 +1014,18 @@ def pagar_pagamento(pagamento_id):
                 if dono and str(dono_pag["proprietario_id"]) != str(dono):
                     return _sem_acesso()
                 cur.execute(
+                    "select p.valor, p.vencimento, p.status, c.multa_atraso_pct from pagamentos p "
+                    "join contratos c on c.id = p.contrato_id where p.id=%s",
+                    (pagamento_id,),
+                )
+                antes = cur.fetchone()
+                calc = _valor_atualizado(
+                    float(antes["valor"]) if antes and "valor" in antes else 0,
+                    antes["vencimento"] if antes else None,
+                    antes["status"] if antes else "pendente",
+                    antes["multa_atraso_pct"] if antes else None) if antes else None
+                # O valor original vem do update; o cálculo usa o vencimento/status de antes.
+                cur.execute(
                     "update pagamentos set status='pago', pago_em=now() "
                     "where id=%s returning id, contrato_id, valor",
                     (pagamento_id,),
@@ -1020,14 +1033,16 @@ def pagar_pagamento(pagamento_id):
                 row = cur.fetchone()
                 if not row:
                     return jsonify({"erro": "Pagamento não encontrado"}), 404
+                descricao = f"Pagamento confirmado pelo proprietário: R$ {float(row['valor']):.2f}"
+                if calc and calc["dias_atraso"] > 0:
+                    descricao += (f" (principal R$ {calc['valor_original']:.2f} + multa "
+                                  f"R$ {calc['multa']:.2f} + juros R$ {calc['juros']:.2f} "
+                                  f"por {calc['dias_atraso']} dia(s) = R$ {calc['valor_atualizado']:.2f})")
                 cur.execute(
                     "insert into eventos_timeline "
                     "(contrato_id, tipo, descricao, ator) "
                     "values (%s, 'pagamento', %s, 'app')",
-                    (
-                        row["contrato_id"],
-                        f"Pagamento confirmado pelo proprietário: R$ {float(row['valor']):.2f}",
-                    ),
+                    (row["contrato_id"], descricao),
                 )
             conn.commit()
         return jsonify({"ok": True, "id": str(row["id"])})

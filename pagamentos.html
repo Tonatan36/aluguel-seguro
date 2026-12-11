@@ -110,7 +110,7 @@
             var box = document.getElementById('pix-box');
             box.style.display = 'block';
             var atualizado = (j.dias_atraso > 0)
-              ? ' Valor original R$ ' + parseFloat(j.valor_original).toFixed(2) + ' · com multa e juros R$ ' + parseFloat(j.valor_atualizado).toFixed(2) + ' (' + j.dias_atraso + ' dia(s) de atraso).'
+              ? ' Principal R$ ' + parseFloat(j.valor_original).toFixed(2) + ' + Multa R$ ' + parseFloat(j.multa || 0).toFixed(2) + ' + Juros R$ ' + parseFloat(j.juros || 0).toFixed(2) + ' por ' + j.dias_atraso + ' dia(s) de atraso = Total R$ ' + parseFloat(j.valor_atualizado).toFixed(2) + '.'
               : '';
             box.textContent = 'Pix Copia e Cola (txid ' + j.txid + '): ' + j.copia_e_cola + atualizado;
             document.getElementById('pix-qr').style.display = 'block';

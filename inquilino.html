@@ -24,8 +24,15 @@ else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); })
     (c.pdf_url ? '<p><a href="' + esc(c.pdf_url) + '" target="_blank" rel="noopener">Ver contrato assinado</a></p>' : '') +
     '<h2>Cobranças</h2><ul>' +
     d.pagamentos.map(function (p) {
-      var linha = '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + esc(p.vencimento) + ' · ' + esc(p.status) +
-        ((p.dias_atraso > 0) ? ' · <strong>valor com multa e juros: R$ ' + parseFloat(p.valor_atualizado).toFixed(2) + ' (' + p.dias_atraso + ' dia(s) de atraso)</strong>' : '');
+      var linha = '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + esc(p.vencimento) + ' · ' + esc(p.status);
+      // Detalhamento do valor com multa e juros, ANTES do QR Code.
+      if (p.dias_atraso > 0 && p.valor_atualizado) {
+        linha += '<br><span style="background:#fff7e6;border:1px solid #f0c36d;border-radius:8px;padding:.4rem .6rem;display:inline-block;margin-top:.3rem;">' +
+          'Principal R$ ' + parseFloat(p.valor_original || p.valor).toFixed(2) +
+          ' + Multa R$ ' + parseFloat(p.multa || 0).toFixed(2) +
+          ' + Juros R$ ' + parseFloat(p.juros || 0).toFixed(2) + ' por ' + p.dias_atraso + ' dia(s) de atraso' +
+          ' = <strong>Total a pagar R$ ' + parseFloat(p.valor_atualizado).toFixed(2) + '</strong></span>';
+      }
       if (p.txid) {
         linha += '<br><img src="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/pix/qr.png">' +
           '<br><button class="copiar-pix" data-id="' + p.id + '">Copiar Pix Copia e Cola</button>';
