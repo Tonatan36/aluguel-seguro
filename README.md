@@ -76,3 +76,12 @@ O app já está pronto para deploy com `Procfile`, `render.yaml` e `Dockerfile` 
 - Não usar o Supabase do CRM/Casal Finanças para o aluguel.
 - Não expor a connection string do Neon no navegador.
 - Não prometer negativação automática: Serasa/Juizado entram como dossiê (contrato + timeline + comprovantes), com revisão caso a caso.
+
+## Lembretes de vencimento
+
+Hoje os lembretes são manuais: na tela de Pagamentos, cada cobrança pendente tem botões de WhatsApp ("Lembrar 3 dias antes", "Lembrar no dia" e "Lembrar atraso") com a mensagem pronta (valor, vencimento e link da área do inquilino) — o proprietário só toca e envia. O envio automático por e-mail (Brevo ou Resend, grátis) é o próximo passo: precisa de uma conta no provedor e da chave no `.env`.
+
+## Migrações
+
+- `migrations/004-manutencao.sql` — tabela `manutencoes` (chamados abertos pelo inquilino). Rodar no SQL Editor do Neon.
+- Multa e juros: quando a cobrança está vencida, o Pix Copia e Cola e o QR já saem com o valor atualizado (multa de 2% — ou `multa_atraso_pct` do contrato — + juros de 1% ao mês pro-rata). O valor da cobrança no banco não muda, só o valor cobrado no Pix.

@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Novo aluguel</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+<style>
+  .passo { display: none; }
+  .passo.ativo { display: block; }
+  label { display: block; margin-top: .8rem; font-weight: 600; font-size: .95rem; }
+  input, select { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  .linha { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  button { margin-top: 1.2rem; background: #16324f; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
+  button.secundario { background: #fff; color: #16324f; border: 1px solid #16324f; }
+  .etapas { color: #64748b; font-size: .9rem; }
+  .ok { color: #177245; font-weight: 600; }
+</style>
+</head>
+<body>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu"><a href="/">Painel</a><a href="/novo-aluguel.html">Novo aluguel</a><a href="/cadastro-imovel.html">Imóveis</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><a href="/vistoria.html">Vistoria</a></nav></header>
+
+<main>
+<h1>Novo aluguel</h1>
+<p class="etapas" id="etapas">Passo 1 de 4 — Proprietário</p>
+<p class="aviso">Um fluxo só: proprietário, imóvel, inquilino e contrato. Cada passo salva e já passa para o próximo.</p>
+
+<!-- Passo 1: Proprietário -->
+<section class="passo ativo" id="passo-1">
+  <h2>1. Proprietário</h2>
+  <p>Se você já tem conta, o proprietário é você — pule para o passo 2. Senão, cadastre o proprietário do imóvel.</p>
+  <label>Nome *<input id="p-nome" placeholder="Nome do proprietário"></label>
+  <label>E-mail *<input id="p-email" type="email" placeholder="E-mail"></label>
+  <label>Telefone<input id="p-telefone" placeholder="(83) 99999-9999"></label>
+  <label>Chave Pix<input id="p-pix" placeholder="CPF, e-mail, telefone ou aleatória"></label>
+  <label>Cidade<input id="p-cidade" placeholder="João Pessoa"></label>
+  <button type="button" id="btn-p1">Salvar proprietário e continuar</button>
+  <button type="button" class="secundario" id="pular-p1">Já sou o proprietário — ir para o imóvel</button>
+  <span id="s1"></span>
+</section>
+
+<!-- Passo 2: Imóvel -->
+<section class="passo" id="passo-2">
+  <h2>2. Imóvel</h2>
+  <label>Endereço *<input id="i-endereco" placeholder="Rua, número, bairro"></label>
+  <div class="linha">
+    <div><label>Cidade<input id="i-cidade" placeholder="João Pessoa"></label></div>
+    <div><label>UF<input id="i-uf" placeholder="PB" maxlength="2"></label></div>
+  </div>
+  <div class="linha">
+    <div><label>Valor do aluguel (R$) *<input id="i-valor" type="number" min="0" step="0.01"></label></div>
+    <div><label>Quartos<input id="i-quartos" type="number" min="0"></label></div>
+  </div>
+  <button type="button" id="btn-p2">Salvar imóvel e continuar</button>
+  <span id="s2"></span>
+</section>
+
+<!-- Passo 3: Inquilino -->
+<section class="passo" id="passo-3">
+  <h2>3. Inquilino</h2>
+  <p>O inquilino não se cadastra sozinho: é você quem cadastra ele aqui.</p>
+  <label>Nome *<input id="q-nome" placeholder="Nome do inquilino"></label>
+  <div class="linha">
+    <div><label>E-mail<input id="q-email" type="email"></label></div>
+    <div><label>Telefone *<input id="q-telefone" placeholder="WhatsApp do inquilino"></label></div>
+  </div>
+  <label>CPF<input id="q-cpf" placeholder="000.000.000-00"></label>
+  <label>Garantia
+    <select id="q-garantia">
+      <option value="caucao">Caução (geralmente 1 mês)</option>
+      <option value="fiador">Fiador</option>
+      <option value="seguro_fianca">Seguro fiança</option>
+      <option value="sem_garantia">Sem garantia</option>
+    </select>
+  </label>
+  <button type="button" id="btn-p3">Salvar inquilino e continuar</button>
+  <span id="s3"></span>
+</section>
+
+<!-- Passo 4: Contrato -->
+<section class="passo" id="passo-4">
+  <h2>4. Contrato</h2>
+  <div class="linha">
+    <div><label>Valor mensal (R$) *<input id="c-valor" type="number" min="0" step="0.01"></label></div>
+    <div><label>Dia do vencimento<input id="c-dia" type="number" min="1" max="31" value="10"></label></div>
+  </div>
+  <div class="linha">
+    <div><label>Início *<input id="c-inicio" type="date"></label></div>
+    <div><label>Fim *<input id="c-fim" type="date"></label></div>
+  </div>
+  <label>Índice de reajuste anual
+    <select id="c-indice"><option value="IPCA">IPCA</option><option value="IGP-M">IGP-M</option></select>
+  </label>
+  <button type="button" id="btn-p4">Salvar contrato</button>
+  <span id="s4"></span>
+</section>
+
+<!-- Resumo -->
+<section class="passo" id="passo-resumo">
+  <h2>Aluguel criado!</h2>
+  <p class="ok" id="resumo"></p>
+  <p>Envie o link abaixo para o inquilino no WhatsApp. Por ele, o inquilino vê as cobranças, paga o Pix e envia o comprovante — sem login.</p>
+  <p><a id="link-inquilino" href="#" target="_blank" rel="noopener">Área do inquilino</a>
+  <button type="button" id="btn-copiar-link">Copiar link</button></p>
+  <p><a href="/contratos.html">Ver contrato</a> · <a href="/pagamentos.html">Criar cobrança</a> · <a href="/">Painel</a></p>
+</section>
+</main>
+
+<script>
+var API = '';
+var ids = { proprietario: null, imovel: null, inquilino: null, contrato: null };
+function mostrar(n) {
+  document.querySelectorAll('.passo').forEach(function (el) { el.classList.remove('ativo'); });
+  document.getElementById('passo-' + n).classList.add('ativo');
+  var titulos = { 1: 'Passo 1 de 4 — Proprietário', 2: 'Passo 2 de 4 — Imóvel', 3: 'Passo 3 de 4 — Inquilino', 4: 'Passo 4 de 4 — Contrato', resumo: 'Pronto!' };
+  document.getElementById('etapas').textContent = titulos[n] || '';
+  window.scrollTo(0, 0);
+}
+function post(url, dados) {
+  return fetch(API + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dados) })
+    .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); });
+}
+function obrigatorio(valor, campo) {
+  if (!String(valor || '').trim()) throw new Error('Falta ' + campo);
+  return String(valor).trim();
+}
+document.getElementById('btn-p1').addEventListener('click', function () {
+  var el = document.getElementById('s1');
+  try {
+    var dados = { nome: obrigatorio(document.getElementById('p-nome').value, 'o nome do proprietário'), email: obrigatorio(document.getElementById('p-email').value, 'o e-mail do proprietário'), telefone: document.getElementById('p-telefone').value, chave_pix: document.getElementById('p-pix').value, cidade: document.getElementById('p-cidade').value };
+  } catch (e) { el.textContent = ' ' + e.message; return; }
+  post('/api/proprietarios', dados).then(function (res) {
+    if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+    ids.proprietario = res.j.id;
+    el.textContent = ' Salvo.';
+    mostrar(2);
+  }).catch(function (e) { el.textContent = ' Não gravou: ' + e.message; });
+});
+document.getElementById('pular-p1').addEventListener('click', function () {
+  // Conta própria: o dono é quem está logado; o backend usa o proprietario_id da sessão.
+  fetch(API + '/api/me').then(function (r) { return r.json(); }).then(function (me) {
+    ids.proprietario = me.proprietario_id || null;
+    mostrar(2);
+  });
+});
+document.getElementById('btn-p2').addEventListener('click', function () {
+  var el = document.getElementById('s2');
+  try {
+    var dados = { proprietario_id: ids.proprietario, endereco: obrigatorio(document.getElementById('i-endereco').value, 'o endereço do imóvel'), cidade: document.getElementById('i-cidade').value, uf: document.getElementById('i-uf').value, valor_aluguel: parseFloat(document.getElementById('i-valor').value), quartos: parseInt(document.getElementById('i-quartos').value) || null };
+    if (!(dados.valor_aluguel > 0)) throw new Error('o valor do aluguel');
+  } catch (e) { el.textContent = ' Falta ' + e.message; return; }
+  post('/api/imoveis', dados).then(function (res) {
+    if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+    ids.imovel = res.j.id;
+    document.getElementById('c-valor').value = dados.valor_aluguel;
+    el.textContent = ' Salvo.';
+    mostrar(3);
+  }).catch(function (e) { el.textContent = ' Não gravou: ' + e.message; });
+});
+document.getElementById('btn-p3').addEventListener('click', function () {
+  var el = document.getElementById('s3');
+  try {
+    var dados = { nome: obrigatorio(document.getElementById('q-nome').value, 'o nome do inquilino'), email: document.getElementById('q-email').value, telefone: document.getElementById('q-telefone').value, cpf: document.getElementById('q-cpf').value, garantia_tipo: document.getElementById('q-garantia').value };
+  } catch (e) { el.textContent = ' ' + e.message; return; }
+  post('/api/inquilinos', dados).then(function (res) {
+    if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+    ids.inquilino = res.j.id;
+    el.textContent = ' Salvo.';
+    mostrar(4);
+  }).catch(function (e) { el.textContent = ' Não gravou: ' + e.message; });
+});
+document.getElementById('btn-p4').addEventListener('click', function () {
+  var el = document.getElementById('s4');
+  try {
+    var dados = { proprietario_id: ids.proprietario, imovel_id: ids.imovel, inquilino_id: ids.inquilino, valor: parseFloat(document.getElementById('c-valor').value), inicio: obrigatorio(document.getElementById('c-inicio').value, 'o início do contrato'), fim: obrigatorio(document.getElementById('c-fim').value, 'o fim do contrato'), dia_vencimento: parseInt(document.getElementById('c-dia').value) || 10, indice_reajuste: document.getElementById('c-indice').value };
+    if (!(dados.valor > 0)) throw new Error('Falta o valor mensal');
+  } catch (e) { el.textContent = ' ' + e.message; return; }
+  post('/api/contratos', dados).then(function (res) {
+    if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+    ids.contrato = res.j.id;
+    var link = location.origin + '/inquilino.html?contrato=' + ids.contrato;
+    document.getElementById('resumo').textContent = 'Contrato de R$ ' + dados.valor.toFixed(2) + '/mês criado, de ' + dados.inicio + ' a ' + dados.fim + '.';
+    var a = document.getElementById('link-inquilino');
+    a.href = link; a.textContent = link;
+    document.getElementById('btn-copiar-link').onclick = function () { navigator.clipboard.writeText(link).then(function () { document.getElementById('btn-copiar-link').textContent = 'Copiado!'; }); };
+    mostrar('resumo');
+  }).catch(function (e) { el.textContent = ' Não gravou: ' + e.message; });
+});
+</script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+</body>
+</html>

@@ -5,6 +5,8 @@
 <style>body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:420px;padding:0 1rem}input{width:100%;box-sizing:border-box;margin-top:.3rem;padding:.55rem;border:1px solid #b8bec9;border-radius:6px}button{margin-top:1rem;background:#3b4bd8;color:#fff;border:0;border-radius:8px;padding:.7rem 1.4rem;cursor:pointer}</style>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/estilos.css">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#16324f">
 </head>
 <body>
 <header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div></header>
@@ -20,6 +22,7 @@ document.getElementById('f').addEventListener('submit', function (e) {
     .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) { if (res.ok) location.href = '/'; else document.getElementById('s').textContent = ' ' + (res.j.erro || 'Senha incorreta.'); });
 });
+if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(function () {}); }
 </script>
 <footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
 </body>

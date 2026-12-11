@@ -24,7 +24,8 @@ else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); })
     (c.pdf_url ? '<p><a href="' + esc(c.pdf_url) + '" target="_blank" rel="noopener">Ver contrato assinado</a></p>' : '') +
     '<h2>Cobranças</h2><ul>' +
     d.pagamentos.map(function (p) {
-      var linha = '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + esc(p.vencimento) + ' · ' + esc(p.status);
+      var linha = '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + esc(p.vencimento) + ' · ' + esc(p.status) +
+        ((p.dias_atraso > 0) ? ' · <strong>valor com multa e juros: R$ ' + parseFloat(p.valor_atualizado).toFixed(2) + ' (' + p.dias_atraso + ' dia(s) de atraso)</strong>' : '');
       if (p.txid) {
         linha += '<br><img src="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/pix/qr.png">' +
           '<br><button class="copiar-pix" data-id="' + p.id + '">Copiar Pix Copia e Cola</button>';
@@ -50,6 +51,24 @@ else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); })
             navigator.clipboard.writeText(texto).then(feito, function () { prompt('Copie o Pix Copia e Cola:', texto); });
           } else { prompt('Copie o Pix Copia e Cola:', texto); }
         });
+    });
+  });
+  // Chamado de manutenção (título, descrição e foto opcional por URL).
+  var manut = '<h2>Pedir manutenção</h2>' +
+    '<form id="form-manut"><label>Título *<br><input id="man-titulo" required placeholder="Ex.: Torneira vazando"></label><br>' +
+    '<label>Descrição<br><textarea id="man-desc" rows="3" placeholder="Descreva o problema"></textarea></label><br>' +
+    '<label>Foto (URL, opcional)<br><input id="man-foto" placeholder="https://..."></label><br>' +
+    '<button type="submit">Enviar chamado</button> <span id="man-status"></span></form>' +
+    '<p>Seu chamado entra na linha do tempo do aluguel e o proprietário vê no painel.</p>';
+  document.getElementById('conteudo').insertAdjacentHTML('beforeend', manut);
+  document.getElementById('form-manut').addEventListener('submit', function (e) {
+    e.preventDefault();
+    fetch(API + '/api/inquilino/' + id + '/manutencoes', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ titulo: document.getElementById('man-titulo').value, descricao: document.getElementById('man-desc').value, foto_url: document.getElementById('man-foto').value || null })
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      document.getElementById('man-status').textContent = j.ok ? ' Chamado enviado.' : ' ' + (j.erro || 'Erro ao enviar.');
+      if (j.ok) document.getElementById('form-manut').reset();
     });
   });
   document.querySelectorAll('input.comp').forEach(function (inp) {

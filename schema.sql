@@ -106,6 +106,16 @@ create table if not exists vistorias (
   criada_em timestamptz not null default now()
 );
 
+create table if not exists manutencoes (
+  id uuid primary key default gen_random_uuid(),
+  contrato_id uuid not null references contratos(id),
+  titulo text not null,
+  descricao text,
+  foto_url text,
+  status text not null default 'aberto', -- aberto | em_andamento | resolvido
+  criado_em timestamptz not null default now()
+);
+
 create table if not exists eventos_timeline (
   id uuid primary key default gen_random_uuid(),
   contrato_id uuid references contratos(id),
@@ -119,3 +129,4 @@ create table if not exists eventos_timeline (
 create index if not exists idx_pagamentos_contrato on pagamentos(contrato_id);
 create index if not exists idx_eventos_contrato on eventos_timeline(contrato_id);
 create index if not exists idx_imoveis_proprietario on imoveis(proprietario_id);
+create index if not exists idx_manutencoes_contrato on manutencoes(contrato_id);

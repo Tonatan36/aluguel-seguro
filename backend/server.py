@@ -161,6 +161,36 @@ def _dono_do_contrato(cur, contrato_id):
     return row["proprietario_id"] if isinstance(row, dict) else row[0]
 
 
+
+def _valor_atualizado(valor, vencimento, status, multa_atraso_pct=None):
+    """Valor atualizado de uma cobrança vencida: multa + juros pro-rata.
+
+    Multa: multa_atraso_pct do contrato (padrão 2%) sobre o valor.
+    Juros: 1% ao mês, pro-rata (dias de atraso / 30).
+    Não altera o valor no banco — só o valor cobrado no Pix.
+    """
+    from datetime import date as _date
+
+    valor = float(valor or 0)
+    if status == "pago" or not vencimento:
+        return {"valor_original": round(valor, 2), "valor_atualizado": round(valor, 2),
+                "multa_juros": 0.0, "dias_atraso": 0}
+    if isinstance(vencimento, str):
+        vencimento = _date.fromisoformat(vencimento[:10])
+    dias = (_date.today() - vencimento).days
+    if dias <= 0 or status not in ("pendente", "atrasado"):
+        return {"valor_original": round(valor, 2), "valor_atualizado": round(valor, 2),
+                "multa_juros": 0.0, "dias_atraso": 0}
+    try:
+        multa_pct = float(multa_atraso_pct) if multa_atraso_pct not in (None, "") else 2.0
+    except (TypeError, ValueError):
+        multa_pct = 2.0
+    multa = valor * multa_pct / 100
+    juros = valor * 0.01 * dias / 30
+    atualizado = round(valor + multa + juros, 2)
+    return {"valor_original": round(valor, 2), "valor_atualizado": atualizado,
+            "multa_juros": round(atualizado - valor, 2), "dias_atraso": dias}
+
 def _sem_acesso():
     return jsonify({"erro": "Sem acesso a esse registro"}), 403
 
@@ -276,7 +306,7 @@ def area_inquilino(contrato_id):
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
-                    "select id, valor, inicio, fim, status, pdf_url from contratos where id=%s",
+                    "select id, valor, inicio, fim, status, pdf_url, multa_atraso_pct from contratos where id=%s",
                     (contrato_id,),
                 )
                 contrato = cur.fetchone()
@@ -289,6 +319,11 @@ def area_inquilino(contrato_id):
                     (contrato_id,),
                 )
                 pagamentos = cur.fetchall()
+                for pag in pagamentos:
+                    pag.update(_valor_atualizado(
+                        pag["valor"], pag["vencimento"], pag["status"],
+                        contrato.get("multa_atraso_pct")))
+        contrato.pop("multa_atraso_pct", None)
         return jsonify({"contrato": contrato, "pagamentos": pagamentos})
     except Exception as exc:  # noqa: BLE001
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
@@ -1005,7 +1040,8 @@ def _copia_e_cola_pagamento(pagamento_id):
     with get_conn() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(
-                "select p.*, c.proprietario_id, c.imovel_id from pagamentos p "
+                "select p.*, c.proprietario_id, c.imovel_id, c.multa_atraso_pct "
+                "from pagamentos p "
                 "join contratos c on c.id=p.contrato_id where p.id=%s",
                 (pagamento_id,),
             )
@@ -1023,16 +1059,21 @@ def _copia_e_cola_pagamento(pagamento_id):
             )
             imovel = cur.fetchone() or {}
     cidade = proprietario.get("cidade") or imovel.get("cidade") or "Joao Pessoa"
-    return {
+    calc = _valor_atualizado(
+        pagamento["valor"], pagamento["vencimento"], pagamento["status"],
+        pagamento.get("multa_atraso_pct"))
+    dados = {
         "txid": pagamento["txid"],
         "copia_e_cola": gerar_copia_e_cola(
             proprietario.get("chave_pix"),
             proprietario.get("nome"),
             cidade,
-            pagamento["valor"],
+            calc["valor_atualizado"],
             pagamento["txid"],
         ),
     }
+    dados.update(calc)
+    return dados
 
 
 @app.get("/api/pagamentos/<pagamento_id>/pix")
@@ -1500,22 +1541,39 @@ def dashboard():
                 )
                 atrasado = float(cur.fetchone()["total"])
                 cur.execute(
-                    f"select pagamentos.id, vencimento, valor, status from pagamentos{f_pag} "
-                    "status='pendente' and vencimento between current_date and current_date + interval '7 days' "
-                    "order by vencimento asc limit 10",
+                    f"select coalesce(sum(valor),0) as total from pagamentos{f_pag} "
+                    "status='atrasado'",
                     args,
                 )
+                atrasado_total = float(cur.fetchone()["total"])
+                if dono:
+                    cur.execute(
+                        "select p.id, p.vencimento, p.valor, p.status, i.nome as inquilino "
+                        "from pagamentos p join contratos c on c.id = p.contrato_id "
+                        "left join inquilinos i on i.id = c.inquilino_id "
+                        "where c.proprietario_id=%s and p.status='pendente' "
+                        "order by p.vencimento asc limit 5",
+                        (dono,),
+                    )
+                else:
+                    cur.execute(
+                        "select p.id, p.vencimento, p.valor, p.status, i.nome as inquilino "
+                        "from pagamentos p left join contratos c on c.id = p.contrato_id "
+                        "left join inquilinos i on i.id = c.inquilino_id "
+                        "where p.status='pendente' "
+                        "order by p.vencimento asc limit 5"
+                    )
                 proximos = cur.fetchall()
                 cur.execute(
                     f"select id, fim from contratos where status='assinado'{f_contrato_e} "
-                    "and fim between current_date and current_date + interval '30 days' "
+                    "and fim between current_date and current_date + interval '60 days' "
                     "order by fim asc limit 10",
                     args,
                 )
                 vencendo = cur.fetchall()
                 # Reajuste anual próximo: contrato assinado que começou há 11 a 13 meses.
                 cur.execute(
-                    f"select id, inicio, indice_reajuste from contratos where status='assinado'{f_contrato_e} "
+                    f"select id, inicio, indice_reajuste, valor as valor_atual from contratos where status='assinado'{f_contrato_e} "
                     "and inicio between current_date - interval '13 months' and current_date - interval '11 months' "
                     "order by inicio asc limit 10",
                     args,
@@ -1530,6 +1588,7 @@ def dashboard():
                 "a_receber_mes": a_receber_mes,
                 "recebido_mes": recebido_mes,
                 "atrasado": atrasado,
+                "atrasado_total": atrasado_total,
                 "proximos_vencimentos": proximos,
                 "contratos_vencendo": vencendo,
                 "reajustes_proximos": reajustes,
@@ -1539,11 +1598,291 @@ def dashboard():
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
+
+@app.post("/api/contratos/<contrato_id>/reajuste")
+def aplicar_reajuste(contrato_id):
+    """Reajuste anual: calcula o novo valor pelo percentual informado.
+
+    POST {"percentual": 4.5} -> devolve o novo valor estimado.
+    POST {"percentual": 4.5, "aplicar": true} -> atualiza o valor do
+    contrato e registra o evento na timeline.
+    """
+    dono = _dono_id()
+    dados = request.get_json(silent=True) or {}
+    try:
+        percentual = float(dados.get("percentual"))
+    except (TypeError, ValueError):
+        return jsonify({"erro": "Informe o percentual do reajuste (ex.: 4.5)"}), 400
+    if percentual <= 0 or percentual > 100:
+        return jsonify({"erro": "Percentual precisa estar entre 0 e 100"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select id, valor, proprietario_id, indice_reajuste from contratos where id=%s",
+                    (contrato_id,),
+                )
+                contrato = cur.fetchone()
+                if not contrato:
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                if dono and str(contrato["proprietario_id"]) != str(dono):
+                    return _sem_acesso()
+                valor_atual = float(contrato["valor"])
+                novo_valor = round(valor_atual * (1 + percentual / 100), 2)
+                if dados.get("aplicar"):
+                    cur.execute(
+                        "update contratos set valor=%s where id=%s",
+                        (novo_valor, contrato_id),
+                    )
+                    cur.execute(
+                        "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
+                        "values (%s, 'reajuste', %s, 'app')",
+                        (
+                            contrato_id,
+                            f"Reajuste aplicado: R$ {valor_atual:.2f} → R$ {novo_valor:.2f} ({percentual}%)",
+                        ),
+                    )
+                    conn.commit()
+        return jsonify({
+            "ok": True, "aplicado": bool(dados.get("aplicar")),
+            "valor_atual": valor_atual, "novo_valor": novo_valor,
+            "percentual": percentual,
+            "indice": contrato.get("indice_reajuste") or "IPCA",
+        })
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.get("/api/relatorio-anual")
+def relatorio_anual():
+    """Relatório anual de recebimentos (para o Imposto de Renda).
+
+    GET /api/relatorio-anual?ano=2026 -> total recebido no ano, por mês
+    e por inquilino (só pagamentos pagos).
+    """
+    dono = _dono_id()
+    try:
+        ano = int(request.args.get("ano") or date.today().year)
+    except (TypeError, ValueError):
+        return jsonify({"erro": "Ano inválido"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                filtro = " and c.proprietario_id=%s" if dono else ""
+                args = (ano, dono) if dono else (ano,)
+                cur.execute(
+                    "select coalesce(sum(p.valor),0) as total from pagamentos p "
+                    "join contratos c on c.id = p.contrato_id "
+                    "where p.status='pago' and extract(year from p.pago_em)=%s" + filtro,
+                    args,
+                )
+                total = float(cur.fetchone()["total"])
+                cur.execute(
+                    "select extract(month from p.pago_em)::int as mes, "
+                    "coalesce(sum(p.valor),0) as total from pagamentos p "
+                    "join contratos c on c.id = p.contrato_id "
+                    "where p.status='pago' and extract(year from p.pago_em)=%s" + filtro +
+                    " group by mes order by mes",
+                    args,
+                )
+                por_mes = [{"mes": int(r["mes"]), "total": float(r["total"])} for r in cur.fetchall()]
+                cur.execute(
+                    "select i.nome as inquilino, coalesce(sum(p.valor),0) as total "
+                    "from pagamentos p join contratos c on c.id = p.contrato_id "
+                    "left join inquilinos i on i.id = c.inquilino_id "
+                    "where p.status='pago' and extract(year from p.pago_em)=%s" + filtro +
+                    " group by i.nome order by total desc",
+                    args,
+                )
+                por_inquilino = [
+                    {"inquilino": r["inquilino"] or "sem nome", "total": float(r["total"])}
+                    for r in cur.fetchall()
+                ]
+        return jsonify({"ano": ano, "total_recebido": total,
+                        "por_mes": por_mes, "por_inquilino": por_inquilino})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+def _serializar_linha(row):
+    """Converte UUID/date/Decimal para tipos serializáveis em JSON."""
+    import datetime as _dt
+    import decimal as _dec
+    import uuid as _uuid
+
+    out = {}
+    for chave, valor in row.items():
+        if isinstance(valor, (_uuid.UUID, _dt.date, _dt.datetime)):
+            out[chave] = str(valor)
+        elif isinstance(valor, _dec.Decimal):
+            out[chave] = float(valor)
+        else:
+            out[chave] = valor
+    return out
+
+
+@app.get("/api/backup")
+def backup():
+    """Backup/exportação dos dados do proprietário (JSON).
+
+    Conta própria exporta só os dados dela; admin (APP_PASSWORD)
+    exporta tudo.
+    """
+    dono = _dono_id()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                dados = {}
+                tabelas = ["proprietarios", "imoveis", "inquilinos", "contratos",
+                           "pagamentos", "vistorias", "eventos_timeline"]
+                for tabela in tabelas:
+                    if tabela == "proprietarios":
+                        where, args = (" where id=%s", (dono,)) if dono else ("", ())
+                    elif tabela in ("imoveis", "contratos"):
+                        where, args = (" where proprietario_id=%s", (dono,)) if dono else ("", ())
+                    elif tabela == "inquilinos":
+                        where, args = (
+                            " where id in (select inquilino_id from contratos where proprietario_id=%s)",
+                            (dono,)) if dono else ("", ())
+                    elif tabela == "pagamentos":
+                        where, args = (
+                            " where contrato_id in (select id from contratos where proprietario_id=%s)",
+                            (dono,)) if dono else ("", ())
+                    elif tabela == "vistorias":
+                        where, args = (
+                            " where contrato_id in (select id from contratos where proprietario_id=%s)",
+                            (dono,)) if dono else ("", ())
+                    else:  # eventos_timeline
+                        where, args = (
+                            " where contrato_id in (select id from contratos where proprietario_id=%s)"
+                            " or imovel_id in (select id from imoveis where proprietario_id=%s)",
+                            (dono, dono)) if dono else ("", ())
+                    cur.execute(f"select * from {tabela}{where}", args)
+                    dados[tabela] = [_serializar_linha(r) for r in cur.fetchall()]
+        dados["_meta"] = {"app": "Aluguel Seguro", "gerado_em": date.today().isoformat()}
+        return jsonify(dados)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/inquilino/<contrato_id>/manutencoes")
+def criar_manutencao(contrato_id):
+    """Chamado de manutenção aberto pelo inquilino, sem login."""
+    dados = request.get_json(silent=True) or {}
+    titulo = (dados.get("titulo") or "").strip()
+    if not titulo:
+        return jsonify({"erro": "Informe o título do chamado"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select id from contratos where id=%s", (contrato_id,))
+                if not cur.fetchone():
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                cur.execute(
+                    "insert into manutencoes (contrato_id, titulo, descricao, foto_url) "
+                    "values (%s, %s, %s, %s) returning id, criado_em",
+                    (contrato_id, titulo, dados.get("descricao") or None,
+                     dados.get("foto_url") or None),
+                )
+                chamado = cur.fetchone()
+                cur.execute(
+                    "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
+                    "values (%s, 'manutencao', %s, 'inquilino')",
+                    (contrato_id, f"Chamado de manutenção aberto: {titulo}"),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "id": str(chamado["id"])}), 201
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.get("/api/manutencoes")
+def listar_manutencoes():
+    """Chamados de manutenção do proprietário logado (filtro por dono)."""
+    dono = _dono_id()
+    status = (request.args.get("status") or "").strip()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                where = "where c.proprietario_id=%s" if dono else ""
+                args = [dono] if dono else []
+                if status:
+                    where += " and" if where else "where"
+                    where += " m.status=%s"
+                    args.append(status)
+                cur.execute(
+                    "select m.id, m.contrato_id, m.titulo, m.descricao, m.foto_url, "
+                    "m.status, m.criado_em, i.nome as inquilino "
+                    "from manutencoes m join contratos c on c.id = m.contrato_id "
+                    "left join inquilinos i on i.id = c.inquilino_id "
+                    f"{where} order by m.criado_em desc limit 50",
+                    args,
+                )
+                return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.get("/api/contratos/<contrato_id>/manutencoes")
+def listar_manutencoes_contrato(contrato_id):
+    dono = _dono_id()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                dono_contrato = _dono_do_contrato(cur, contrato_id)
+                if dono_contrato is None:
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                if dono and str(dono_contrato) != str(dono):
+                    return _sem_acesso()
+                cur.execute(
+                    "select id, contrato_id, titulo, descricao, foto_url, status, criado_em "
+                    "from manutencoes where contrato_id=%s order by criado_em desc",
+                    (contrato_id,),
+                )
+                return jsonify(cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/manutencoes/<manutencao_id>/status")
+def mudar_status_manutencao(manutencao_id):
+    dono = _dono_id()
+    dados = request.get_json(silent=True) or {}
+    novo = (dados.get("status") or "").strip()
+    if novo not in ("aberto", "em_andamento", "resolvido"):
+        return jsonify({"erro": "Status precisa ser aberto, em_andamento ou resolvido"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select m.contrato_id, m.titulo, c.proprietario_id from manutencoes m "
+                    "join contratos c on c.id = m.contrato_id where m.id=%s",
+                    (manutencao_id,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return jsonify({"erro": "Chamado não encontrado"}), 404
+                if dono and str(row["proprietario_id"]) != str(dono):
+                    return _sem_acesso()
+                cur.execute(
+                    "update manutencoes set status=%s where id=%s", (novo, manutencao_id)
+                )
+                cur.execute(
+                    "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
+                    "values (%s, 'manutencao', %s, 'app')",
+                    (row["contrato_id"], f"Chamado '{row['titulo']}' mudou para {novo}"),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "status": novo})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
 _PAGINAS = {
     "dashboard.html", "cadastro-proprietario.html", "cadastro-imovel.html",
     "cadastro-inquilino.html", "cadastro-contrato.html", "contratos.html",
     "pagamentos.html", "vistoria.html", "login.html", "inquilino.html",
-    "cadastro.html",
+    "cadastro.html", "novo-aluguel.html",
 }
 
 
@@ -1555,6 +1894,16 @@ def index():
 @app.get("/estilos.css")
 def estilos():
     return send_from_directory(str(ROOT), "estilos.css", mimetype="text/css")
+
+
+@app.get("/manifest.json")
+def manifest():
+    return send_from_directory(str(ROOT), "manifest.json", mimetype="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return send_from_directory(str(ROOT), "sw.js", mimetype="application/javascript")
 
 
 @app.get("/favicon.svg")

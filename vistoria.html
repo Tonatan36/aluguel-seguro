@@ -51,6 +51,12 @@
   <span id="status" role="status"></span>
 </form>
 
+<h2>Comparar entrada x saída</h2>
+<p>Escolha um contrato para ver as fotos de entrada e de saída lado a lado — facilita discutir danos e a caução.</p>
+<label for="comparar-contrato">Contrato</label>
+<select id="comparar-contrato"><option value="">Selecione</option></select>
+<div id="comparacao" style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-top:1rem;"></div>
+
 <h2>Vistorias registradas</h2>
 <ul id="vistorias"><li>Carregando...</li></ul>
 
@@ -78,6 +84,32 @@
     document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';
   });
   carregarVistorias();
+  function carregarComparacao() {
+    var sel = document.getElementById('comparar-contrato');
+    fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
+      if (!Array.isArray(dados)) return;
+      sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
+        return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+      }).join('');
+    });
+  }
+  carregarComparacao();
+  document.getElementById('comparar-contrato').addEventListener('change', function () {
+    var id = this.value;
+    var box = document.getElementById('comparacao');
+    if (!id) { box.innerHTML = ''; return; }
+    fetch(API + '/api/vistorias').then(function (r) { return r.json(); }).then(function (dados) {
+      var lista = (Array.isArray(dados) ? dados : []).filter(function (v) { return v.contrato_id === id; });
+      function coluna(tipo, titulo) {
+        var vs = lista.filter(function (v) { return v.tipo === tipo; });
+        if (!vs.length) return '<div><h3>' + titulo + '</h3><p>Nenhuma vistoria de ' + tipo + ' ainda.</p></div>';
+        var fotos = [];
+        vs.forEach(function (v) { (v.fotos_url || []).forEach(function (u) { fotos.push('<a href="' + u + '" target="_blank"><img src="' + u + '" style="max-width:100%;margin-bottom:.5rem" alt="Foto de vistoria"></a>'); }); });
+        return '<div><h3>' + titulo + '</h3><p>' + vs.map(function (v) { return v.observacoes || 'sem observações'; }).join(' · ') + '</p>' + (fotos.join('') || '<p>Sem fotos.</p>') + '</div>';
+      }
+      box.innerHTML = coluna('entrada', 'Entrada') + coluna('saida', 'Saída');
+    });
+  });
 
   document.getElementById('form-vistoria').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -102,11 +134,63 @@
           statusEl.textContent = ' Vistoria salva com fotos.';
           statusEl.className = 'ok';
           carregarVistorias();
+  function carregarComparacao() {
+    var sel = document.getElementById('comparar-contrato');
+    fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
+      if (!Array.isArray(dados)) return;
+      sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
+        return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+      }).join('');
+    });
+  }
+  carregarComparacao();
+  document.getElementById('comparar-contrato').addEventListener('change', function () {
+    var id = this.value;
+    var box = document.getElementById('comparacao');
+    if (!id) { box.innerHTML = ''; return; }
+    fetch(API + '/api/vistorias').then(function (r) { return r.json(); }).then(function (dados) {
+      var lista = (Array.isArray(dados) ? dados : []).filter(function (v) { return v.contrato_id === id; });
+      function coluna(tipo, titulo) {
+        var vs = lista.filter(function (v) { return v.tipo === tipo; });
+        if (!vs.length) return '<div><h3>' + titulo + '</h3><p>Nenhuma vistoria de ' + tipo + ' ainda.</p></div>';
+        var fotos = [];
+        vs.forEach(function (v) { (v.fotos_url || []).forEach(function (u) { fotos.push('<a href="' + u + '" target="_blank"><img src="' + u + '" style="max-width:100%;margin-bottom:.5rem" alt="Foto de vistoria"></a>'); }); });
+        return '<div><h3>' + titulo + '</h3><p>' + vs.map(function (v) { return v.observacoes || 'sem observações'; }).join(' · ') + '</p>' + (fotos.join('') || '<p>Sem fotos.</p>') + '</div>';
+      }
+      box.innerHTML = coluna('entrada', 'Entrada') + coluna('saida', 'Saída');
+    });
+  });
         });
       }
       statusEl.textContent = ' Vistoria salva com sucesso.';
       statusEl.className = 'ok';
       carregarVistorias();
+  function carregarComparacao() {
+    var sel = document.getElementById('comparar-contrato');
+    fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
+      if (!Array.isArray(dados)) return;
+      sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
+        return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+      }).join('');
+    });
+  }
+  carregarComparacao();
+  document.getElementById('comparar-contrato').addEventListener('change', function () {
+    var id = this.value;
+    var box = document.getElementById('comparacao');
+    if (!id) { box.innerHTML = ''; return; }
+    fetch(API + '/api/vistorias').then(function (r) { return r.json(); }).then(function (dados) {
+      var lista = (Array.isArray(dados) ? dados : []).filter(function (v) { return v.contrato_id === id; });
+      function coluna(tipo, titulo) {
+        var vs = lista.filter(function (v) { return v.tipo === tipo; });
+        if (!vs.length) return '<div><h3>' + titulo + '</h3><p>Nenhuma vistoria de ' + tipo + ' ainda.</p></div>';
+        var fotos = [];
+        vs.forEach(function (v) { (v.fotos_url || []).forEach(function (u) { fotos.push('<a href="' + u + '" target="_blank"><img src="' + u + '" style="max-width:100%;margin-bottom:.5rem" alt="Foto de vistoria"></a>'); }); });
+        return '<div><h3>' + titulo + '</h3><p>' + vs.map(function (v) { return v.observacoes || 'sem observações'; }).join(' · ') + '</p>' + (fotos.join('') || '<p>Sem fotos.</p>') + '</div>';
+      }
+      box.innerHTML = coluna('entrada', 'Entrada') + coluna('saida', 'Saída');
+    });
+  });
     }).catch(function (err) {
       statusEl.textContent = ' Não gravou: ' + err.message;
     });

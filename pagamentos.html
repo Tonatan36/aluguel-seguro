@@ -85,7 +85,19 @@
           var msg = 'Olá! Cobrança do aluguel: R$ ' + parseFloat(p.valor).toFixed(2) + ', vencimento ' + p.vencimento + '. Pague pelo link: ' + linkInq;
           wa = ' <a href="https://wa.me/' + fone + '?text=' + encodeURIComponent(msg) + '" target="_blank" rel="noopener">Cobrar no WhatsApp</a>';
         }
-        return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + asaas + txid + comp + ' ' + btn + recibo + wa + '</li>';
+        var lembretes = '';
+        if (p.telefone_inquilino && p.status !== 'pago') {
+          var fone2 = String(p.telefone_inquilino).replace(/\D/g, '');
+          if (fone2 && !fone2.startsWith('55')) fone2 = '55' + fone2;
+          var linkInq2 = location.origin + '/inquilino.html?contrato=' + p.contrato_id;
+          var base = 'Olá! Lembrete do aluguel: R$ ' + parseFloat(p.valor).toFixed(2) + ', vencimento ' + p.vencimento + '. Pague pelo link: ' + linkInq2;
+          var vencida = new Date(p.vencimento + 'T00:00:00') < new Date(new Date().toDateString());
+          lembretes = '<br>Lembretes: ' +
+            '<a href="https://wa.me/' + fone2 + '?text=' + encodeURIComponent('Olá! Faltam 3 dias para o vencimento do aluguel: ' + base) + '" target="_blank" rel="noopener">Lembrar 3 dias antes</a> · ' +
+            '<a href="https://wa.me/' + fone2 + '?text=' + encodeURIComponent('Olá! Hoje vence o aluguel: ' + base) + '" target="_blank" rel="noopener">Lembrar no dia</a>' +
+            (vencida ? ' · <a href="https://wa.me/' + fone2 + '?text=' + encodeURIComponent('Olá! O aluguel venceu em ' + p.vencimento + ' e ainda está em aberto: ' + base) + '" target="_blank" rel="noopener">Lembrar atraso</a>' : '');
+        }
+        return '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + p.vencimento + ' · ' + (p.meio || '-') + ' · ' + p.status + asaas + txid + comp + ' ' + btn + recibo + wa + lembretes + '</li>';
       }).join('');
       ul.querySelectorAll('button.pagar').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -97,7 +109,10 @@
           fetch(API + '/api/pagamentos/' + b.dataset.id + '/pix').then(function (r) { return r.json(); }).then(function (j) {
             var box = document.getElementById('pix-box');
             box.style.display = 'block';
-            box.textContent = 'Pix Copia e Cola (txid ' + j.txid + '): ' + j.copia_e_cola;
+            var atualizado = (j.dias_atraso > 0)
+              ? ' Valor original R$ ' + parseFloat(j.valor_original).toFixed(2) + ' · com multa e juros R$ ' + parseFloat(j.valor_atualizado).toFixed(2) + ' (' + j.dias_atraso + ' dia(s) de atraso).'
+              : '';
+            box.textContent = 'Pix Copia e Cola (txid ' + j.txid + '): ' + j.copia_e_cola + atualizado;
             document.getElementById('pix-qr').style.display = 'block';
             document.getElementById('pix-img').src = API + '/api/pagamentos/' + b.dataset.id + '/pix/qr.png';
             document.getElementById('copiar-pix').onclick = function () { navigator.clipboard.writeText(j.copia_e_cola); };
