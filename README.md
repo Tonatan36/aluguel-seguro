@@ -50,7 +50,8 @@ Não mande a connection string no chat. Ela fica só no `.env` local:
 ## Login, área do inquilino e assinatura gov.br
 
 - Login do proprietário: `APP_PASSWORD` no `.env`; sem ela, o modo local fica aberto. Tela `login.html`.
-- Área do inquilino: `inquilino.html?contrato=ID` — vê contrato e cobranças, paga o Pix pelo QR Code e envia o comprovante, sem login.
+- Área do inquilino por link: `inquilino.html?contrato=ID` — vê contrato e cobranças, paga o Pix pelo QR Code e envia o comprovante, sem login. Continua funcionando.
+- Login do inquilino (migração 005): o proprietário, na tela de Contratos, define o e-mail + senha inicial de cada inquilino (`POST /api/inquilinos/<id>/acesso`, só inquilino de contrato dele). O inquilino entra em `login-inquilino.html` (`POST /api/inquilino/login`), vê só os contratos dele em `area-inquilino.html` (`GET /api/inquilino/me`), abre pagamentos/Pix/comprovante/recibo/manutenção pela área do contrato e pode trocar a senha (`POST /api/inquilino/me/senha`). Sessão do inquilino é separada da do proprietário (chaves próprias; entrar num papel sai do outro). Senha guardada como hash werkzeug.
 - Assinatura gov.br: em `contratos.html`, envie o PDF assinado + código de validação; o contrato vira `assinado` e o evento fica na timeline.
 - Vistoria com fotos: em `vistoria.html`, envie fotos do aparelho (salvas em `backend/uploads/`, ignorado pelo git) ou cole URLs.
 - Webhook Asaas (opcional): `POST /api/webhooks/asaas` marca `pago` quando o Asaas avisa `PAYMENT_RECEIVED`/`PAYMENT_CONFIRMED`. No Pix direto não há confirmação automática — o proprietário confirma após o comprovante.
@@ -84,4 +85,5 @@ Hoje os lembretes são manuais: na tela de Pagamentos, cada cobrança pendente t
 ## Migrações
 
 - `migrations/004-manutencao.sql` — tabela `manutencoes` (chamados abertos pelo inquilino). Rodar no SQL Editor do Neon.
+- `migrations/005-login-inquilino.sql` — `senha_hash` em `inquilinos` + índice único de e-mail de login. Rodar no SQL Editor do Neon antes de criar login de inquilino.
 - Multa e juros: quando a cobrança está vencida, o Pix Copia e Cola e o QR já saem com o valor atualizado (multa de 2% — ou `multa_atraso_pct` do contrato — + juros de 1% ao mês pro-rata). O valor da cobrança no banco não muda, só o valor cobrado no Pix.

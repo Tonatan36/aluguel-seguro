@@ -53,8 +53,11 @@ create table if not exists inquilinos (
   renda_mensal numeric(12,2),
   garantia_tipo text, -- fiador | seguro_fianca | caucao | sem_garantia
   garantia_detalhe text,
+  senha_hash text, -- login do inquilino (hash werkzeug, definido pelo proprietário)
   criado_em timestamptz not null default now()
 );
+
+create unique index if not exists idx_inquilinos_email_login on inquilinos (lower(email)) where email is not null and email <> '';
 
 create table if not exists contratos (
   id uuid primary key default gen_random_uuid(),

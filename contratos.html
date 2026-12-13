@@ -52,12 +52,27 @@
         '<div class="valor">' + brl(c.valor) + ' / mês</div>' +
         '<div class="periodo">' + dataBR(c.inicio) + ' a ' + dataBR(c.fim) + '</div>' +
         '<div class="acoes"><a class="btn" href="' + API + '/api/contratos/' + c.id + '/pdf">Baixar PDF</a></div>' +
+        '<div class="govbr"><strong>Login do inquilino</strong>' +
+        '<label>E-mail do inquilino</label><input type="text" data-inq="' + c.inquilino_id + '" class="inq-email" placeholder="email@doinquilino.com">' +
+        '<label>Senha inicial (passe para o inquilino)</label><input type="text" data-inq="' + c.inquilino_id + '" class="inq-senha" placeholder="6 ou mais caracteres">' +
+        '<div class="acoes"><button class="btn secundario acesso" data-inq="' + c.inquilino_id + '">Criar login do inquilino</button></div>' +
+        '<p>Ele entra em /login-inquilino.html e vê só os pagamentos dele.</p></div>' +
         '<div class="govbr"><strong>Assinatura no gov.br</strong>' +
         '<label>PDF assinado</label><input type="file" accept=".pdf" data-id="' + c.id + '" class="pdf">' +
         '<label>Código de validação gov.br</label><input type="text" data-id="' + c.id + '" class="cod" placeholder="código de validação">' +
         '<div class="acoes"><button class="btn secundario enviar" data-id="' + c.id + '">Enviar assinatura</button></div></div>' +
         '</div>';
     }).join('');
+    el.querySelectorAll('button.acesso').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var email = el.querySelector('input.inq-email[data-inq="' + b.dataset.inq + '"]');
+        var senha = el.querySelector('input.inq-senha[data-inq="' + b.dataset.inq + '"]');
+        if (!email.value.trim() || senha.value.length < 6) { alert('Informe o e-mail do inquilino e uma senha inicial com 6 ou mais caracteres.'); return; }
+        fetch(API + '/api/inquilinos/' + b.dataset.inq + '/acesso', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.value.trim(), senha: senha.value }) })
+          .then(function (r) { return r.json(); })
+          .then(function (j) { alert(j.ok ? 'Login do inquilino criado. Passe o e-mail e a senha inicial para ele entrar em /login-inquilino.html' : 'Erro: ' + (j.erro || '')); });
+      });
+    });
     el.querySelectorAll('button.enviar').forEach(function (b) {
       b.addEventListener('click', function () {
         var pdf = el.querySelector('input.pdf[data-id="' + b.dataset.id + '"]');

@@ -77,6 +77,28 @@ def _dono_id():
     return session.get("proprietario_id")
 
 
+def _inquilino_sessao_id():
+    """ID do inquilino logado, ou None. Sessão separada da do proprietário:
+    chaves próprias (inquilino_logado/inquilino_id), nunca "logado"."""
+    from flask import session
+
+    if session.get("inquilino_logado") is True:
+        return session.get("inquilino_id")
+    return None
+
+
+def _contrato_pertence_ao_inquilino(cur, contrato_id, inquilino_id):
+    """True só se o contrato é do inquilino da sessão (anti-IDOR)."""
+    if not inquilino_id:
+        return False
+    cur.execute("select inquilino_id from contratos where id=%s", (contrato_id,))
+    row = cur.fetchone()
+    if not row:
+        return False
+    dono = row["inquilino_id"] if isinstance(row, dict) else row[0]
+    return str(dono) == str(inquilino_id)
+
+
 @app.before_request
 def _proteger():
     from flask import request, session
@@ -241,6 +263,7 @@ def cadastro():
                 )
                 proprietario = cur.fetchone()
             conn.commit()
+        session.pop("inquilino_logado", None); session.pop("inquilino_id", None)
         session["logado"] = True
         session["proprietario_id"] = str(proprietario["id"])
         return jsonify({"ok": True, "id": str(proprietario["id"])}), 201
@@ -263,6 +286,7 @@ def login():
                     cur.execute("select id, senha_hash from proprietarios where email=%s", (email,))
                     row = cur.fetchone()
             if row and row.get("senha_hash") and check_password_hash(row["senha_hash"], senha):
+                session.pop("inquilino_logado", None); session.pop("inquilino_id", None)
                 session["logado"] = True
                 session["proprietario_id"] = str(row["id"])
                 return jsonify({"ok": True})
@@ -274,6 +298,7 @@ def login():
     if not senha_app:
         return jsonify({"ok": True, "aviso": "Sem APP_PASSWORD no .env — login desativado"}), 200
     if senha == senha_app:
+        session.pop("inquilino_logado", None); session.pop("inquilino_id", None)
         session["logado"] = True
         session.pop("proprietario_id", None)
         return jsonify({"ok": True})
@@ -298,6 +323,141 @@ def logout():
 
     session.clear()
     return jsonify({"ok": True})
+
+
+
+@app.post("/api/inquilinos/<inquilino_id>/acesso")
+def definir_acesso_inquilino(inquilino_id):
+    """Proprietário define o login do inquilino (convite): e-mail + senha inicial.
+
+    Só para inquilino ligado a um contrato do proprietário logado
+    (admin APP_PASSWORD / modo local sem dono pode para qualquer um).
+    A senha fica como hash; o proprietário passa a senha inicial ao
+    inquilino, que pode trocá-la depois em /api/inquilino/me/senha.
+    """
+    dono = _dono_id()
+    dados = request.get_json(silent=True) or {}
+    email = (dados.get("email") or "").strip().lower()
+    senha = dados.get("senha") or ""
+    if not email or "@" not in email or len(senha) < 6:
+        return jsonify({"erro": "Informe o e-mail do inquilino e uma senha inicial com 6 ou mais caracteres"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select id from inquilinos where id=%s", (inquilino_id,))
+                if not cur.fetchone():
+                    return jsonify({"erro": "Inquilino não encontrado"}), 404
+                if dono:
+                    cur.execute(
+                        "select 1 from contratos where inquilino_id=%s and proprietario_id=%s limit 1",
+                        (inquilino_id, dono),
+                    )
+                    if not cur.fetchone():
+                        return _sem_acesso()
+                cur.execute(
+                    "select id from inquilinos where lower(email)=%s and id<>%s",
+                    (email, inquilino_id),
+                )
+                if cur.fetchone():
+                    return jsonify({"erro": "Esse e-mail já é o login de outro inquilino"}), 400
+                cur.execute(
+                    "update inquilinos set email=%s, senha_hash=%s where id=%s",
+                    (email, generate_password_hash(senha), inquilino_id),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "email": email})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/inquilino/login")
+def login_inquilino():
+    """Login do inquilino (e-mail + senha definidos pelo proprietário)."""
+    from flask import session
+
+    dados = request.get_json(silent=True) or {}
+    email = (dados.get("email") or "").strip().lower()
+    senha = dados.get("senha") or ""
+    if not email or not senha:
+        return jsonify({"erro": "Informe e-mail e senha"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select id, nome, senha_hash from inquilinos where lower(email)=%s",
+                    (email,),
+                )
+                row = cur.fetchone()
+        if row and row.get("senha_hash") and check_password_hash(row["senha_hash"], senha):
+            # Papéis não se misturam: sair da sessão de proprietário.
+            session.pop("logado", None); session.pop("proprietario_id", None)
+            session["inquilino_logado"] = True
+            session["inquilino_id"] = str(row["id"])
+            return jsonify({"ok": True, "nome": row["nome"]})
+        return jsonify({"erro": "E-mail ou senha incorretos"}), 401
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/inquilino/logout")
+def logout_inquilino():
+    from flask import session
+
+    session.pop("inquilino_logado", None); session.pop("inquilino_id", None)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/inquilino/me")
+def me_inquilino():
+    """Dados do inquilino logado + contratos DELE (só os dele)."""
+    inquilino_id = _inquilino_sessao_id()
+    if not inquilino_id:
+        return jsonify({"erro": "Faça login primeiro"}), 401
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select id, nome, email, telefone from inquilinos where id=%s", (inquilino_id,))
+                inquilino = cur.fetchone()
+                if not inquilino:
+                    return jsonify({"erro": "Inquilino não encontrado"}), 404
+                cur.execute(
+                    "select c.id, c.valor, c.inicio, c.fim, c.status, i.endereco as imovel_endereco "
+                    "from contratos c left join imoveis i on i.id = c.imovel_id "
+                    "where c.inquilino_id=%s order by c.criado_em desc",
+                    (inquilino_id,),
+                )
+                contratos = cur.fetchall()
+        return jsonify({"inquilino": inquilino, "contratos": contratos})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/inquilino/me/senha")
+def trocar_senha_inquilino():
+    """Inquilino troca a senha inicial definida pelo proprietário."""
+    inquilino_id = _inquilino_sessao_id()
+    if not inquilino_id:
+        return jsonify({"erro": "Faça login primeiro"}), 401
+    dados = request.get_json(silent=True) or {}
+    atual = dados.get("senha_atual") or ""
+    nova = dados.get("senha_nova") or ""
+    if len(nova) < 6:
+        return jsonify({"erro": "A nova senha precisa de 6 ou mais caracteres"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select senha_hash from inquilinos where id=%s", (inquilino_id,))
+                row = cur.fetchone()
+                if not row or not row.get("senha_hash") or not check_password_hash(row["senha_hash"], atual):
+                    return jsonify({"erro": "Senha atual incorreta"}), 401
+                cur.execute(
+                    "update inquilinos set senha_hash=%s where id=%s",
+                    (generate_password_hash(nova), inquilino_id),
+                )
+            conn.commit()
+        return jsonify({"ok": True})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
 @app.get("/api/inquilino/<contrato_id>")
@@ -1897,7 +2057,7 @@ _PAGINAS = {
     "dashboard.html", "cadastro-proprietario.html", "cadastro-imovel.html",
     "cadastro-inquilino.html", "cadastro-contrato.html", "contratos.html",
     "pagamentos.html", "vistoria.html", "login.html", "inquilino.html",
-    "cadastro.html", "novo-aluguel.html",
+    "cadastro.html", "novo-aluguel.html", "login-inquilino.html", "area-inquilino.html",
 }
 
 
