@@ -11,6 +11,7 @@ import io
 import logging
 import os
 import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -106,6 +107,7 @@ def _proteger():
     if request.path.startswith("/api/") and request.path not in (
         "/api/login",
         "/api/cadastro",
+        "/api/recuperar-senha",
         "/api/health",
         "/api/webhooks/asaas",
         "/api/jobs/atualizar-atrasos",
@@ -218,6 +220,52 @@ def _sem_acesso():
     return jsonify({"erro": "Sem acesso a esse registro"}), 403
 
 
+# Rate limit básico em memória (sem dependência nova): por IP + rota.
+# Limite por processo — no Render free (1 instância) segura força bruta simples;
+# com várias instâncias, cada uma conta separado (documentado no README).
+_RATE = {}
+_RATE_LOCK = threading.Lock()
+
+
+def _rate_limit_ok(chave, limite, janela_seg=900, agora=None):
+    """True se ainda pode tentar; registra a tentativa. Janela deslizante."""
+    agora = time.time() if agora is None else agora
+    with _RATE_LOCK:
+        tentativas = [t for t in _RATE.get(chave, []) if agora - t < janela_seg]
+        if len(tentativas) >= limite:
+            _RATE[chave] = tentativas
+            return False
+        tentativas.append(agora)
+        _RATE[chave] = tentativas
+        return True
+
+
+def _rate_limit_limpar():
+    with _RATE_LOCK:
+        _RATE.clear()
+
+
+def _limitar(rota, limite):
+    """429 se o IP estourou o limite da rota; None se pode seguir."""
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?").split(",")[0].strip()
+    if not _rate_limit_ok(f"{rota}:{ip}", limite):
+        return jsonify({"erro": "Muitas tentativas. Aguarde alguns minutos e tente de novo."}), 429
+    return None
+
+
+def _email_recuperacao_configurado():
+    """Recuperação por e-mail preparada, desligada sem provedor configurado.
+
+    Para ligar no futuro: criar conta Brevo ou Resend e definir no ambiente
+    BREVO_API_KEY ou RESEND_API_KEY + EMAIL_FROM. Sem isso, nenhum e-mail
+    é enviado — a redefinição é feita pelo proprietário/admin no app.
+    """
+    return bool(
+        (os.environ.get("BREVO_API_KEY", "").strip() or os.environ.get("RESEND_API_KEY", "").strip())
+        and os.environ.get("EMAIL_FROM", "").strip()
+    )
+
+
 @app.get("/api/health")
 def health():
     try:
@@ -237,6 +285,9 @@ def cadastro():
     Já entra logado, vendo só os dados dele."""
     from flask import session
 
+    limitado = _limitar("cadastro", 10)
+    if limitado:
+        return limitado
     dados = request.get_json(silent=True) or {}
     nome = (dados.get("nome") or "").strip()
     email = (dados.get("email") or "").strip().lower()
@@ -275,6 +326,9 @@ def cadastro():
 def login():
     from flask import session
 
+    limitado = _limitar("login", 20)
+    if limitado:
+        return limitado
     dados = request.get_json(silent=True) or {}
     email = (dados.get("email") or "").strip().lower()
     senha = dados.get("senha") or ""
@@ -325,6 +379,80 @@ def logout():
     return jsonify({"ok": True})
 
 
+@app.post("/api/me/senha")
+def trocar_senha_proprietario():
+    """Proprietário logado (conta própria) troca a própria senha."""
+    dono = _dono_id()
+    if not dono:
+        return jsonify({"erro": "Entre com sua conta de proprietário para trocar a senha"}), 401
+    dados = request.get_json(silent=True) or {}
+    atual = dados.get("senha_atual") or ""
+    nova = dados.get("senha_nova") or ""
+    if len(nova) < 6:
+        return jsonify({"erro": "A nova senha precisa de 6 ou mais caracteres"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select senha_hash from proprietarios where id=%s", (dono,))
+                row = cur.fetchone()
+                if not row or not row.get("senha_hash") or not check_password_hash(row["senha_hash"], atual):
+                    return jsonify({"erro": "Senha atual incorreta"}), 401
+                cur.execute("update proprietarios set senha_hash=%s where id=%s",
+                            (generate_password_hash(nova), dono))
+            conn.commit()
+        return jsonify({"ok": True})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/proprietarios/<proprietario_id>/redefinir-senha")
+def admin_redefinir_senha_proprietario(proprietario_id):
+    """Admin (login APP_PASSWORD, sem conta própria) redefine a senha de um
+    proprietário que esqueceu — sem e-mail externo. Proprietário com conta
+    própria NÃO pode redefinir a de outro (403)."""
+    if _dono_id():
+        return _sem_acesso()
+    dados = request.get_json(silent=True) or {}
+    nova = dados.get("senha") or ""
+    if len(nova) < 6:
+        return jsonify({"erro": "A nova senha precisa de 6 ou mais caracteres"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select id from proprietarios where id=%s", (proprietario_id,))
+                if not cur.fetchone():
+                    return jsonify({"erro": "Proprietário não encontrado"}), 404
+                cur.execute("update proprietarios set senha_hash=%s where id=%s",
+                            (generate_password_hash(nova), proprietario_id))
+            conn.commit()
+        return jsonify({"ok": True})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/recuperar-senha")
+def recuperar_senha():
+    """Pedido de recuperação — resposta sempre genérica (não revela se o
+    e-mail existe). Sem provedor de e-mail configurado (BREVO_API_KEY ou
+    RESEND_API_KEY + EMAIL_FROM), nenhum e-mail é enviado: o caminho é o
+    proprietário redefinir a senha do inquilino, ou o admin a do proprietário."""
+    limitado = _limitar("recuperar-senha", 10)
+    if limitado:
+        return limitado
+    dados = request.get_json(silent=True) or {}
+    email = (dados.get("email") or "").strip().lower()
+    if email:
+        logger.info("[recuperar-senha] pedido para %s (email_configurado=%s)",
+                    email, _email_recuperacao_configurado())
+    return jsonify({
+        "ok": True,
+        "mensagem": "Se esse e-mail tiver conta, você receberá as instruções. "
+                    "Sem e-mail configurado, peça ao proprietário (inquilino) "
+                    "ou ao administrador (proprietário) para redefinir sua senha no app.",
+        "email_configurado": _email_recuperacao_configurado(),
+    })
+
+
 
 @app.post("/api/inquilinos/<inquilino_id>/acesso")
 def definir_acesso_inquilino(inquilino_id):
@@ -370,11 +498,45 @@ def definir_acesso_inquilino(inquilino_id):
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
+@app.post("/api/inquilinos/<inquilino_id>/redefinir-senha")
+def redefinir_senha_inquilino(inquilino_id):
+    """Proprietário redefine só a senha do inquilino dele (esqueceu a senha),
+    mantendo o e-mail de login. Mesma checagem de dono do convite."""
+    dono = _dono_id()
+    dados = request.get_json(silent=True) or {}
+    nova = dados.get("senha") or ""
+    if len(nova) < 6:
+        return jsonify({"erro": "A nova senha precisa de 6 ou mais caracteres"}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("select id, email from inquilinos where id=%s", (inquilino_id,))
+                inq = cur.fetchone()
+                if not inq:
+                    return jsonify({"erro": "Inquilino não encontrado"}), 404
+                if dono:
+                    cur.execute(
+                        "select 1 from contratos where inquilino_id=%s and proprietario_id=%s limit 1",
+                        (inquilino_id, dono),
+                    )
+                    if not cur.fetchone():
+                        return _sem_acesso()
+                cur.execute("update inquilinos set senha_hash=%s where id=%s",
+                            (generate_password_hash(nova), inquilino_id))
+            conn.commit()
+        return jsonify({"ok": True, "email": inq.get("email")})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
 @app.post("/api/inquilino/login")
 def login_inquilino():
     """Login do inquilino (e-mail + senha definidos pelo proprietário)."""
     from flask import session
 
+    limitado = _limitar("login-inquilino", 20)
+    if limitado:
+        return limitado
     dados = request.get_json(silent=True) or {}
     email = (dados.get("email") or "").strip().lower()
     senha = dados.get("senha") or ""
@@ -696,6 +858,9 @@ def listar_proprietarios():
 
 @app.post("/api/proprietarios")
 def criar_proprietario():
+    limitado = _limitar("cadastro", 10)
+    if limitado:
+        return limitado
     dados = request.get_json(silent=True) or {}
     nome = (dados.get("nome") or "").strip()
     email = (dados.get("email") or "").strip()
@@ -850,6 +1015,9 @@ def listar_inquilinos():
 
 @app.post("/api/inquilinos")
 def criar_inquilino():
+    limitado = _limitar("cadastro", 10)
+    if limitado:
+        return limitado
     dados = request.get_json(silent=True) or {}
     nome = (dados.get("nome") or "").strip()
     if not nome:
@@ -1754,6 +1922,29 @@ def dashboard():
                     args,
                 )
                 reajustes = cur.fetchall()
+                # Alertas: vencendo em até 3 dias e vencidos, com telefone
+                # para o link de WhatsApp pronto no painel.
+                base_alerta = (
+                    "select p.id, p.contrato_id, p.vencimento, p.valor, p.status, "
+                    "i.nome as inquilino, i.telefone as telefone_inquilino "
+                    "from pagamentos p join contratos c on c.id = p.contrato_id "
+                    "left join inquilinos i on i.id = c.inquilino_id where "
+                )
+                f_dono = "c.proprietario_id=%s and " if dono else ""
+                cur.execute(
+                    base_alerta + f_dono +
+                    "p.status='pendente' and p.vencimento between current_date "
+                    "and current_date + interval '3 days' order by p.vencimento asc limit 20",
+                    args,
+                )
+                vencendo_3 = cur.fetchall()
+                cur.execute(
+                    base_alerta + f_dono +
+                    "p.status in ('pendente','atrasado') and p.vencimento < current_date "
+                    "order by p.vencimento asc limit 20",
+                    args,
+                )
+                vencidos = cur.fetchall()
         return jsonify(
             {
                 "imoveis": imoveis,
@@ -1767,6 +1958,12 @@ def dashboard():
                 "proximos_vencimentos": proximos,
                 "contratos_vencendo": vencendo,
                 "reajustes_proximos": reajustes,
+                "alertas": {
+                    "vencendo_3_dias": vencendo_3,
+                    "vencidos": vencidos,
+                    "contratos_vencendo": vencendo,
+                    "reajustes_proximos": reajustes,
+                },
             }
         )
     except Exception as exc:  # noqa: BLE001

@@ -51,11 +51,14 @@
         '<span class="badge ' + (c.status || '') + '">' + (c.status || 'rascunho') + '</span>' +
         '<div class="valor">' + brl(c.valor) + ' / mês</div>' +
         '<div class="periodo">' + dataBR(c.inicio) + ' a ' + dataBR(c.fim) + '</div>' +
-        '<div class="acoes"><a class="btn" href="' + API + '/api/contratos/' + c.id + '/pdf">Baixar PDF</a></div>' +
+        '<div class="acoes"><a class="btn" href="' + API + '/api/contratos/' + c.id + '/pdf">Baixar PDF</a>' +
+        '<a class="btn secundario" href="/inquilino.html?contrato=' + c.id + '" target="_blank" rel="noopener">Área do inquilino</a>' +
+        '<button class="btn secundario copiar-link" data-id="' + c.id + '">Copiar link do inquilino</button>' +
+        '<a class="btn secundario" href="' + API + '/api/contratos/' + c.id + '/dossie.pdf">Baixar dossiê</a></div>' +
         '<div class="govbr"><strong>Login do inquilino</strong>' +
         '<label>E-mail do inquilino</label><input type="text" data-inq="' + c.inquilino_id + '" class="inq-email" placeholder="email@doinquilino.com">' +
         '<label>Senha inicial (passe para o inquilino)</label><input type="text" data-inq="' + c.inquilino_id + '" class="inq-senha" placeholder="6 ou mais caracteres">' +
-        '<div class="acoes"><button class="btn secundario acesso" data-inq="' + c.inquilino_id + '">Criar login do inquilino</button></div>' +
+        '<div class="acoes"><button class="btn secundario acesso" data-inq="' + c.inquilino_id + '">Criar/redefinir login do inquilino</button></div>' +
         '<p>Ele entra em /login-inquilino.html e vê só os pagamentos dele.</p></div>' +
         '<div class="govbr"><strong>Assinatura no gov.br</strong>' +
         '<label>PDF assinado</label><input type="file" accept=".pdf" data-id="' + c.id + '" class="pdf">' +
@@ -71,6 +74,13 @@
         fetch(API + '/api/inquilinos/' + b.dataset.inq + '/acesso', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.value.trim(), senha: senha.value }) })
           .then(function (r) { return r.json(); })
           .then(function (j) { alert(j.ok ? 'Login do inquilino criado. Passe o e-mail e a senha inicial para ele entrar em /login-inquilino.html' : 'Erro: ' + (j.erro || '')); });
+      });
+    });
+    el.querySelectorAll('button.copiar-link').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var link = location.origin + '/inquilino.html?contrato=' + b.dataset.id;
+        if (navigator.clipboard) { navigator.clipboard.writeText(link).then(function () { alert('Link copiado: ' + link); }); }
+        else { prompt('Copie o link da área do inquilino:', link); }
       });
     });
     el.querySelectorAll('button.enviar').forEach(function (b) {

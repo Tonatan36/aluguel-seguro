@@ -87,3 +87,13 @@ Hoje os lembretes são manuais: na tela de Pagamentos, cada cobrança pendente t
 - `migrations/004-manutencao.sql` — tabela `manutencoes` (chamados abertos pelo inquilino). Rodar no SQL Editor do Neon.
 - `migrations/005-login-inquilino.sql` — `senha_hash` em `inquilinos` + índice único de e-mail de login. Rodar no SQL Editor do Neon antes de criar login de inquilino.
 - Multa e juros: quando a cobrança está vencida, o Pix Copia e Cola e o QR já saem com o valor atualizado (multa de 2% — ou `multa_atraso_pct` do contrato — + juros de 1% ao mês pro-rata). O valor da cobrança no banco não muda, só o valor cobrado no Pix.
+
+## Senha, alertas e rate limit
+
+- Trocar senha: proprietário logado em Painel > Minha senha (`POST /api/me/senha`); inquilino em `POST /api/inquilino/me/senha`.
+- Esqueceu a senha (sem e-mail externo): o proprietário redefine a do inquilino na tela de Contratos (Criar/redefinir login, ou `POST /api/inquilinos/<id>/redefinir-senha` mantendo o e-mail); o admin (login `APP_PASSWORD`) redefine a de um proprietário em `POST /api/proprietarios/<id>/redefinir-senha`. Proprietário com conta própria não redefine a de outro (403).
+- Recuperação por e-mail: preparada e **desligada sem provedor**. `POST /api/recuperar-senha` responde sempre genérico (não revela se o e-mail existe) e só envia quando houver conta Brevo/Resend com `BREVO_API_KEY` ou `RESEND_API_KEY` + `EMAIL_FROM` no ambiente — falta ainda a tabela de token para o link, então hoje nenhum e-mail sai.
+- Alertas no Painel: vencidos, vencendo em até 3 dias (com link de WhatsApp pronto), contratos vencendo em 60 dias e reajuste anual próximo (`alertas` em `GET /api/dashboard`). Sem envio automático.
+- Contratos: botões Área do inquilino, Copiar link do inquilino e Baixar dossiê em cada contrato.
+- Rate limit em memória por IP: login proprietário/inquilino 20 tentativas/15 min, cadastro e recuperar-senha 10/15 min (429 ao estourar). Conta por processo — com várias instâncias, cada uma conta separado.
+- Sem migração nova neste lote.

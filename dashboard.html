@@ -25,7 +25,10 @@
   <div class="card destaque-laranja"><span class="rotulo">Atrasado (total)</span><b id="atrasado-total">—</b></div>
 </div>
 
-<section class="secao"><h2>Próximos vencimentos</h2>
+<section class="secao"><h2>Alertas</h2>
+<ul id="alertas"><li>Carregando...</li></ul>
+
+</section><section class="secao"><h2>Próximos vencimentos</h2>
 <ul id="vencimentos"><li>Carregando...</li></ul>
 
 </section><section class="secao"><h2>Contratos vencendo (60 dias)</h2>
@@ -39,6 +42,9 @@
 </section><section class="secao"><h2>Relatório anual e backup</h2>
 <p><button type="button" id="btn-relatorio">Relatório anual (CSV)</button> <button type="button" id="btn-backup">Baixar backup (JSON)</button> <span id="export-status"></span></p>
 <p>Relatório anual: total recebido no ano, por mês e por inquilino — ajuda a declarar o aluguel no Imposto de Renda.</p>
+</section><section class="secao"><h2>Minha senha</h2>
+<p>Trocar a senha da sua conta de proprietário.</p>
+<p><input type="password" id="senha-atual" placeholder="Senha atual"> <input type="password" id="senha-nova" placeholder="Nova senha (6+)"> <button type="button" id="btn-senha">Trocar senha</button> <span id="senha-status"></span></p>
 </section><section class="secao"><h2>Linha do tempo (recente)</h2>
 <ul id="timeline"><li>Carregando...</li></ul></section></main>
 
@@ -55,6 +61,22 @@
     document.getElementById('recebido').textContent = br(d.recebido_mes);
     document.getElementById('atrasado').textContent = br(d.atrasado);
     document.getElementById('atrasado-total').textContent = br(d.atrasado_total);
+    var al = document.getElementById('alertas');
+    var alertas = d.alertas || {};
+    function waLink(p, texto) {
+      if (!p.telefone_inquilino) return '';
+      var fone = String(p.telefone_inquilino).replace(/\D/g, '');
+      if (fone && !fone.startsWith('55')) fone = '55' + fone;
+      var link = location.origin + '/inquilino.html?contrato=' + p.contrato_id;
+      var msg = texto + ' R$ ' + parseFloat(p.valor).toFixed(2) + ', vencimento ' + p.vencimento + '. Pague pelo link: ' + link;
+      return ' <a href="https://wa.me/' + fone + '?text=' + encodeURIComponent(msg) + '" target="_blank" rel="noopener">WhatsApp</a>';
+    }
+    var itens = [];
+    (alertas.vencidos || []).forEach(function (p) { itens.push('<li>🔴 Vencido: ' + br(p.valor) + ' · venc. ' + p.vencimento + ' · ' + esc(p.inquilino || '') + waLink(p, 'Olá! O aluguel venceu e ainda está em aberto:') + '</li>'); });
+    (alertas.vencendo_3_dias || []).forEach(function (p) { itens.push('<li>🟡 Vence em até 3 dias: ' + br(p.valor) + ' · venc. ' + p.vencimento + ' · ' + esc(p.inquilino || '') + waLink(p, 'Olá! Lembrete do vencimento do aluguel:') + '</li>'); });
+    (alertas.contratos_vencendo || []).forEach(function (x) { itens.push('<li>📄 Contrato termina em ' + x.fim + ' — <a href="/contratos.html">ver contratos</a></li>'); });
+    (alertas.reajustes_proximos || []).forEach(function (x) { itens.push('<li>📈 Reajuste anual próximo: contrato de ' + x.inicio + ', valor atual ' + br(x.valor_atual) + ' — aplique abaixo em Reajuste anual.</li>'); });
+    al.innerHTML = itens.length ? itens.join('') : '<li>Nenhum alerta no momento. 🎉</li>';
     var v = document.getElementById('vencimentos');
     v.innerHTML = d.proximos_vencimentos.length
       ? d.proximos_vencimentos.map(function (p) { return '<li>' + br(p.valor) + ' · venc. ' + p.vencimento + ' · ' + esc(p.inquilino || '') + ' · ' + p.status + '</li>'; }).join('')
@@ -108,6 +130,13 @@
         fetch(API + '/api/manutencoes/' + b.dataset.id + '/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'resolvido' }) }).then(function () { location.reload(); });
       });
     });
+  });
+  document.getElementById('btn-senha').addEventListener('click', function () {
+    var atual = document.getElementById('senha-atual').value;
+    var nova = document.getElementById('senha-nova').value;
+    fetch(API + '/api/me/senha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ senha_atual: atual, senha_nova: nova }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { document.getElementById('senha-status').textContent = j.ok ? ' Senha trocada.' : ' Erro: ' + (j.erro || ''); });
   });
   document.getElementById('btn-relatorio').addEventListener('click', function () {
     var ano = new Date().getFullYear();
