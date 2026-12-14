@@ -2428,7 +2428,7 @@ def dashboard():
                 atrasado_total = float(cur.fetchone()["total"])
                 if dono:
                     cur.execute(
-                        "select p.id, p.vencimento, p.valor, p.status, i.nome as inquilino "
+                        "select p.id, p.contrato_id, p.vencimento, p.valor, p.status, i.nome as inquilino, i.telefone as telefone_inquilino "
                         "from pagamentos p join contratos c on c.id = p.contrato_id "
                         "left join inquilinos i on i.id = c.inquilino_id "
                         "where c.proprietario_id=%s and p.status='pendente' "
@@ -2437,7 +2437,7 @@ def dashboard():
                     )
                 else:
                     cur.execute(
-                        "select p.id, p.vencimento, p.valor, p.status, i.nome as inquilino "
+                        "select p.id, p.contrato_id, p.vencimento, p.valor, p.status, i.nome as inquilino, i.telefone as telefone_inquilino "
                         "from pagamentos p left join contratos c on c.id = p.contrato_id "
                         "left join inquilinos i on i.id = c.inquilino_id "
                         "where p.status='pendente' "

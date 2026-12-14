@@ -109,3 +109,42 @@ main.landing { max-width: 1020px; }
   .landing-nav { gap: .7rem; }
   .landing-nav a[href^="#"] { display: none; }
 }
+
+/* Menu simples: 4 itens na frente + "Mais" */
+.menu { align-items: center; position: relative; }
+.menu a, .menu-mais summary { min-height: 44px; display: inline-flex; align-items: center; }
+.menu a.menu-destaque { background: var(--verde); font-weight: 800; }
+.menu a.menu-destaque:hover { background: #166534; }
+.menu-mais { position: relative; }
+.menu-mais summary { color: #fff; background: rgba(255,255,255,.12); padding: .45rem .8rem; border-radius: 999px; font-size: .85rem; font-weight: 600; cursor: pointer; list-style: none; }
+.menu-mais summary::-webkit-details-marker { display: none; }
+.menu-mais summary:hover, .menu-mais[open] summary { background: rgba(255,255,255,.25); }
+.menu-mais-lista { position: absolute; right: 0; top: calc(100% + .5rem); background: #fff; border: 1px solid var(--borda); border-radius: 14px; box-shadow: 0 12px 32px rgba(15,36,56,.25); padding: .5rem; min-width: 230px; max-width: 90vw; z-index: 30; display: flex; flex-direction: column; }
+.menu-mais-lista a { color: var(--azul); background: none; border-radius: 10px; padding: .7rem .8rem; font-size: .95rem; }
+.menu-mais-lista a:hover { background: var(--fundo); }
+/* Botões e campos maiores, fáceis de tocar */
+button, input[type="submit"], .btn, a.btn { min-height: 48px; padding: .8rem 1.25rem; font-size: 1rem; }
+input, select, textarea { min-height: 48px; font-size: 1rem; }
+.btn-acao { display: inline-block; background: var(--verde); color: #fff !important; font-weight: 700; border-radius: 999px; padding: .45rem .9rem; margin-left: .4rem; }
+.btn-acao:hover { background: #166534; text-decoration: none; }
+.btn-acao.secundario { background: var(--azul); }
+.btn-acao.secundario:hover { background: var(--azul-claro); }
+/* Atalhos grandes do painel */
+.atalhos { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; margin: 1.2rem 0; }
+.atalho { display: block; background: #fff; border: 1px solid var(--borda); border-radius: 16px; padding: 1.1rem 1.2rem; box-shadow: 0 2px 12px rgba(22,50,79,.08); color: var(--texto); }
+.atalho:hover { text-decoration: none; transform: translateY(-2px); box-shadow: 0 6px 20px rgba(22,50,79,.14); }
+.atalho b { display: block; color: var(--azul); font-size: 1.08rem; margin-bottom: .25rem; }
+.atalho span { color: var(--cinza); font-size: .92rem; }
+.atalho.principal { background: var(--verde); border-color: var(--verde); }
+.atalho.principal b, .atalho.principal span { color: #fff; }
+.cards-principais { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.resumo-linha { color: var(--cinza); margin: .9rem 0 0; font-size: .95rem; }
+.resumo-linha b { color: var(--azul); }
+.secao ul { padding-left: 1.1rem; }
+.secao li { margin: .55rem 0; }
+@media (max-width: 640px) {
+  .atalhos { grid-template-columns: 1fr 1fr; }
+  .atalho.principal { grid-column: 1 / -1; }
+  .menu-mais-lista { right: auto; left: 0; }
+  button, .btn, a.btn { width: auto; }
+}
