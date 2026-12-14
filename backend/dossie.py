@@ -32,7 +32,7 @@ def _texto(valor, padrao="não informado"):
     return _escape(str(valor))
 
 
-def gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagamentos, eventos):
+def gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagamentos, eventos, analise=None):
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=2 * cm, bottomMargin=2 * cm, leftMargin=2 * cm, rightMargin=2 * cm)
     estilos = getSampleStyleSheet()
@@ -116,7 +116,30 @@ def gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagam
     else:
         add("Nenhum pagamento registrado.")
 
-    add("5 — Linha do tempo (eventos)", subtitulo)
+    if analise:
+        from analise import CONSULTA_ROTULOS, DECISAO_ROTULOS, DOCUMENTO_ROTULOS, resumo_risco
+        add("5 — Análise do inquilino e decisão do proprietário", subtitulo)
+        add("Registro interno do proprietário, sem consulta paga do app e sem score: "
+            "dados/documentos informados, resultado de consulta externa feita pelo "
+            "proprietário (quando houver) e a decisão dele.")
+        add(f"Autorização do inquilino para consulta: "
+            f"{'sim' if analise.get('autorizacao_consulta') else 'não registrada'}"
+            f" ({_data(analise.get('autorizacao_em'))}). "
+            f"Consulta externa: {CONSULTA_ROTULOS.get(analise.get('consulta_resultado') or 'nao_consultado')} "
+            f"em {_data(analise.get('consulta_data'))}. "
+            f"Observação: {_v(analise, 'consulta_observacao', 'sem observação')}.")
+        documentos = analise.get("documentos_recebidos") or []
+        add("Documentos recebidos: " + (
+            ", ".join(DOCUMENTO_ROTULOS.get(d, d) for d in documentos)
+            if documentos else "nenhum marcado") + ".")
+        for ponto in resumo_risco(analise, contrato.get("valor")):
+            add(f"• {_escape(ponto)}")
+        decisao = analise.get("decisao")
+        add(f"Decisão registrada: {DECISAO_ROTULOS.get(decisao, 'ainda não registrada')} "
+            f"em {_data(analise.get('decisao_em'))}. "
+            f"Observação: {_v(analise, 'decisao_observacao', 'sem observação')}.")
+
+    add("6 — Linha do tempo (eventos)" if analise else "5 — Linha do tempo (eventos)", subtitulo)
     if eventos:
         for evento in eventos:
             add(f"• {_data(evento.get('criado_em'))} — {_texto(evento.get('tipo'))}: {_texto(evento.get('descricao'))} (ator: {_texto(evento.get('ator'), 'app')}).")

@@ -133,3 +133,10 @@ Sem as três variáveis, Minha assinatura mostra **“a cobrança ainda não foi
 2. Testar com um proprietário conhecido: assinar, pagar o Pix, enviar comprovante, confirmar no admin e conferir o limite/bloqueio leve.
 3. Definir a rotina de conferência: olhar as pendências em Minha assinatura (admin) e confirmar só com o dinheiro na conta, conferindo valor e txid.
 4. Só depois pensar em gateway/recorrência automática (ex.: Asaas em produção, com conta, chave e webhook próprios) — hoje a confirmação é manual, de propósito.
+
+## Análise do inquilino (sem consulta paga)
+
+- Em Contratos, botão **Análise do inquilino** (`analise-inquilino.html?contrato=ID`, também no menu "Mais"): registra autorização do inquilino, renda/profissão/garantia/caução/referências e documentos recebidos, o resultado de uma consulta externa feita pelo próprio proprietário (não consultado / sem restrição / com restrição, com data e observação) e a **decisão do proprietário** — aceitar, aceitar com caução maior ou recusar. **Restrição informada não bloqueia nada: quem decide é o proprietário.**
+- Resumo simples em linguagem clara (renda x aluguel, garantia, restrição informada, documentos), **sem score e sem dado de crédito inventado**. O app não consulta Serasa/SPC sozinho; consulta real é etapa futura, paga e com autorização expressa do inquilino.
+- Decisão registrada com data na linha do tempo do contrato e no dossiê PDF. Análise é interna: o inquilino não vê análise nem decisão; checagem de dono nas rotas `GET/POST /api/contratos/<id>/analise-inquilino`.
+- Migração: `migrations/007-analise-inquilino.sql` (idempotente, tabela `analises_inquilino`) — rodar 1 vez no SQL Editor do Neon. Sem ela, a tela avisa e não salva.

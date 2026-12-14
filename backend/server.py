@@ -28,6 +28,7 @@ from werkzeug.utils import secure_filename
 
 import qrcode
 
+from analise import DECISAO_ROTULOS, normalizar_analise, resumo_risco
 from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca  # noqa: F401 - Asaas é opcional (aluguel)
 from assinatura import (
     PLANOS,
@@ -1693,6 +1694,149 @@ def criar_contrato():
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
+def _tabela_analise_existe(cur):
+    cur.execute(
+        "select 1 from information_schema.tables "
+        "where table_schema='public' and table_name='analises_inquilino'")
+    return cur.fetchone() is not None
+
+
+def _contrato_para_analise(cur, contrato_id, dono):
+    """Contrato + inquilino, com checagem de dono. (contrato, inquilino, erro)"""
+    # Análise é interna do proprietário: sessão de inquilino nunca acessa.
+    if _inquilino_sessao_id() and not _dono_id() and not _logado_admin():
+        return None, None, _sem_acesso()
+    cur.execute("select * from contratos where id=%s", (contrato_id,))
+    contrato = cur.fetchone()
+    if not contrato:
+        return None, None, (jsonify({"erro": "Contrato não encontrado"}), 404)
+    if dono and str(contrato["proprietario_id"]) != str(dono):
+        return None, None, _sem_acesso()
+    cur.execute("select * from inquilinos where id=%s", (contrato["inquilino_id"],))
+    return contrato, (cur.fetchone() or {}), None
+
+
+@app.get("/api/contratos/<contrato_id>/analise-inquilino")
+def obter_analise_inquilino(contrato_id):
+    """Análise interna do inquilino (só proprietário/admin do contrato).
+
+    Sem consulta paga e sem score: devolve o que foi registrado e o
+    resumo em linguagem clara. Inquilino não vê análise nem decisão.
+    """
+    dono = _dono_id()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                contrato, inquilino, erro = _contrato_para_analise(cur, contrato_id, dono)
+                if erro:
+                    return erro
+                analise = None
+                migracao_pendente = not _tabela_analise_existe(cur)
+                if not migracao_pendente:
+                    cur.execute(
+                        "select * from analises_inquilino where contrato_id=%s",
+                        (contrato_id,))
+                    linha = cur.fetchone()
+                    analise = _serializar_linha(linha) if linha else None
+                base = analise or {
+                    "renda_mensal": float(inquilino["renda_mensal"])
+                    if inquilino.get("renda_mensal") is not None else None,
+                    "profissao": inquilino.get("profissao"),
+                    "garantia_tipo": inquilino.get("garantia_tipo"),
+                }
+                return jsonify({
+                    "contrato": {"id": str(contrato["id"]),
+                                 "valor": float(contrato["valor"]),
+                                 "status": contrato.get("status")},
+                    "inquilino": {"id": str(inquilino.get("id") or contrato["inquilino_id"]),
+                                  "nome": inquilino.get("nome"),
+                                  "renda_mensal": base.get("renda_mensal"),
+                                  "profissao": inquilino.get("profissao"),
+                                  "garantia_tipo": inquilino.get("garantia_tipo"),
+                                  "garantia_detalhe": inquilino.get("garantia_detalhe")},
+                    "analise": analise,
+                    "resumo": resumo_risco(base, contrato["valor"]),
+                    "migracao_pendente": migracao_pendente,
+                })
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc)
+        return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/contratos/<contrato_id>/analise-inquilino")
+def salvar_analise_inquilino(contrato_id):
+    """Salva/atualiza a análise e, havendo decisão, registra na timeline.
+
+    Restrição informada não bloqueia nada: quem decide é o proprietário
+    (aceitar / aceitar com caução maior / recusar).
+    """
+    dono = _dono_id()
+    try:
+        dados = normalizar_analise(request.get_json(silent=True) or {})
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                contrato, inquilino, erro = _contrato_para_analise(cur, contrato_id, dono)
+                if erro:
+                    return erro
+                if not _tabela_analise_existe(cur):
+                    return jsonify({"erro": "Falta a migração 007 no banco. Rode "
+                                            "migrations/007-analise-inquilino.sql no "
+                                            "SQL Editor do Neon e tente de novo."}), 500
+                cur.execute(
+                    "insert into analises_inquilino "
+                    "(contrato_id, proprietario_id, inquilino_id, autorizacao_consulta, "
+                    " autorizacao_em, renda_mensal, profissao, garantia_tipo, caucao_valor, "
+                    " referencias, documentos_recebidos, consulta_resultado, consulta_data, "
+                    " consulta_observacao, decisao, decisao_em, decisao_observacao) "
+                    "values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
+                    " case when %s is null then null else now() end,%s) "
+                    "on conflict (contrato_id) do update set "
+                    "autorizacao_consulta=excluded.autorizacao_consulta, "
+                    "autorizacao_em=excluded.autorizacao_em, "
+                    "renda_mensal=excluded.renda_mensal, profissao=excluded.profissao, "
+                    "garantia_tipo=excluded.garantia_tipo, caucao_valor=excluded.caucao_valor, "
+                    "referencias=excluded.referencias, "
+                    "documentos_recebidos=excluded.documentos_recebidos, "
+                    "consulta_resultado=excluded.consulta_resultado, "
+                    "consulta_data=excluded.consulta_data, "
+                    "consulta_observacao=excluded.consulta_observacao, "
+                    "decisao=excluded.decisao, "
+                    "decisao_em=case when excluded.decisao is null then null "
+                    "when analises_inquilino.decisao is distinct from excluded.decisao "
+                    "then now() else analises_inquilino.decisao_em end, "
+                    "decisao_observacao=excluded.decisao_observacao, atualizado_em=now() "
+                    "returning *",
+                    (contrato_id, contrato["proprietario_id"], contrato["inquilino_id"],
+                     dados["autorizacao_consulta"], dados["autorizacao_em"],
+                     dados["renda_mensal"], dados["profissao"], dados["garantia_tipo"],
+                     dados["caucao_valor"], dados["referencias"],
+                     dados["documentos_recebidos"], dados["consulta_resultado"],
+                     dados["consulta_data"], dados["consulta_observacao"],
+                     dados["decisao"], dados["decisao"], dados["decisao_observacao"]),
+                )
+                analise = _serializar_linha(cur.fetchone())
+                if dados["decisao"]:
+                    descricao = ("Análise do inquilino — decisão do proprietário: "
+                                 + DECISAO_ROTULOS[dados["decisao"]])
+                    if dados["decisao"] == "aceitar_caucao_maior":
+                        descricao += f" (caução de R$ {dados['caucao_valor']:.2f})"
+                    if dados["consulta_resultado"] == "com_restricao":
+                        descricao += "; consulta externa informou restrição"
+                    cur.execute(
+                        "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
+                        "values (%s, 'analise_inquilino', %s, 'proprietario')",
+                        (contrato_id, descricao))
+            conn.commit()
+        return jsonify({"ok": True, "analise": analise,
+                        "resumo": resumo_risco(dados, contrato["valor"])})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc)
+        return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
 @app.get("/api/pagamentos")
 def listar_pagamentos():
     dono = _dono_id()
@@ -2357,7 +2501,13 @@ def baixar_dossie_contrato(contrato_id):
                     (contrato_id,),
                 )
                 eventos = cur.fetchall()
-        pdf = gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagamentos, eventos)
+                analise = None
+                if _tabela_analise_existe(cur):
+                    cur.execute(
+                        "select * from analises_inquilino where contrato_id=%s",
+                        (contrato_id,))
+                    analise = cur.fetchone()
+        pdf = gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagamentos, eventos, analise=analise)
         return send_file(
             pdf,
             mimetype="application/pdf",
@@ -2644,6 +2794,8 @@ def backup():
                 dados = {}
                 tabelas = ["proprietarios", "imoveis", "inquilinos", "contratos",
                            "pagamentos", "vistorias", "eventos_timeline"]
+                if _tabela_analise_existe(cur):
+                    tabelas.append("analises_inquilino")
                 for tabela in tabelas:
                     if tabela == "proprietarios":
                         where, args = (" where id=%s", (dono,)) if dono else ("", ())
@@ -2661,6 +2813,8 @@ def backup():
                         where, args = (
                             " where contrato_id in (select id from contratos where proprietario_id=%s)",
                             (dono,)) if dono else ("", ())
+                    elif tabela == "analises_inquilino":
+                        where, args = (" where proprietario_id=%s", (dono,)) if dono else ("", ())
                     else:  # eventos_timeline
                         where, args = (
                             " where contrato_id in (select id from contratos where proprietario_id=%s)"
@@ -2793,6 +2947,7 @@ _PAGINAS = {
     "pagamentos.html", "vistoria.html", "login.html", "inquilino.html",
     "cadastro.html", "novo-aluguel.html", "login-inquilino.html", "area-inquilino.html",
     "index.html", "termos.html", "privacidade.html", "assinatura.html",
+    "analise-inquilino.html",
 }
 
 

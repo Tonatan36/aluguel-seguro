@@ -139,7 +139,33 @@ create table if not exists eventos_timeline (
   criado_em timestamptz not null default now()
 );
 
+
+create table if not exists analises_inquilino (
+  id uuid primary key default gen_random_uuid(),
+  contrato_id uuid not null unique references contratos(id),
+  proprietario_id uuid not null references proprietarios(id),
+  inquilino_id uuid not null references inquilinos(id),
+  autorizacao_consulta boolean not null default false,
+  autorizacao_em date,
+  renda_mensal numeric(12,2),
+  profissao text,
+  garantia_tipo text,
+  caucao_valor numeric(12,2),
+  referencias text,
+  documentos_recebidos text[] not null default '{}',
+  consulta_resultado text not null default 'nao_consultado', -- nao_consultado | sem_restricao | com_restricao
+  consulta_data date,
+  consulta_observacao text,
+  decisao text, -- aceitar | aceitar_caucao_maior | recusar
+  decisao_em timestamptz,
+  decisao_observacao text,
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
+
 create index if not exists idx_pagamentos_contrato on pagamentos(contrato_id);
 create index if not exists idx_eventos_contrato on eventos_timeline(contrato_id);
 create index if not exists idx_imoveis_proprietario on imoveis(proprietario_id);
 create index if not exists idx_manutencoes_contrato on manutencoes(contrato_id);
+create index if not exists idx_analises_contrato on analises_inquilino(contrato_id);
+create index if not exists idx_analises_proprietario on analises_inquilino(proprietario_id);
