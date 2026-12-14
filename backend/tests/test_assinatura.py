@@ -104,3 +104,23 @@ def test_pagina_assinatura_servida():
     resp = client.get("/assinatura.html")
     assert resp.status_code == 200
     assert "Minha assinatura" in resp.get_data(as_text=True)
+
+
+def test_admin_sem_conta_propria_ve_assinatura_sem_assinar():
+    """Login legado APP_PASSWORD (logado, sem proprietario_id): vê a tela
+    com orientação clara, mas não assina por nenhum proprietário."""
+    client = server.app.test_client()
+    with client.session_transaction() as sess:
+        sess["logado"] = True
+        sess.pop("proprietario_id", None)
+    resp = client.get("/api/assinatura")
+    assert resp.status_code == 200
+    dados = resp.get_json()
+    assert dados["admin"] is True
+    assert dados["assinatura"] is None
+    assert "administrador" in dados["aviso"]
+    assert "e-mail e a senha" in dados["aviso"]
+    assert dados["planos"]
+    assinar = client.post("/api/assinatura/assinar", json={"plano": "essencial"})
+    assert assinar.status_code == 403
+    assert "administrador" in assinar.get_json()["erro"]

@@ -54,27 +54,31 @@
   function dataBr(iso) { return iso ? iso.split('-').reverse().join('/') : ''; }
 
   fetch('/api/assinatura').then(function (r) {
-    if (r.status === 401) { location.href = '/login.html'; throw new Error('Faça login primeiro'); }
+    if (r.status === 401) { throw new Error('Entre com sua conta de proprietário (e-mail e senha) para ver a assinatura. Toque em Sair e entre de novo.'); }
     return r.json();
   }).then(function (d) {
     var aviso = document.getElementById('aviso');
-    if (!d.cobranca_ativada) {
+    if (d.admin) {
+      aviso.textContent = d.aviso;
+    } else if (!d.cobranca_ativada) {
       aviso.textContent = 'A cobrança da mensalidade ainda não foi ativada. Seu teste grátis continua valendo e nada é cobrado agora.';
     } else {
       aviso.textContent = 'Mensalidade por Pix direto: pague pelo QR Code ou Copia e Cola, envie o comprovante e o plano ativa por 30 dias após a confirmação.';
     }
-    if (d.aviso) aviso.textContent += ' ' + d.aviso;
+    if (d.aviso && !d.admin) aviso.textContent += ' ' + d.aviso;
     var a = d.assinatura || {};
-    document.getElementById('atual').hidden = false;
+    document.getElementById('atual').hidden = !!d.admin;
     var statusTexto = a.status_efetivo === 'teste'
       ? 'em teste grátis' + (a.dias_teste_restantes != null ? ' (' + a.dias_teste_restantes + ' dia(s) restante(s)' + (a.teste_ate ? ', até ' + dataBr(a.teste_ate) : '') + ')' : '')
       : a.status_efetivo === 'inadimplente'
         ? 'mensalidade vencida — você vê tudo e o Pix do inquilino funciona, mas cadastrar imóvel/contrato novo fica pausado até regularizar'
         : 'ativo' + (a.proximo_vencimento ? ' até ' + dataBr(a.proximo_vencimento) : '');
-    document.getElementById('resumo').textContent =
-      'Plano ' + a.plano_nome + ' (' + br(a.preco) + '/mês), ' + statusTexto + '.';
-    document.getElementById('uso').textContent =
-      'Imóveis: ' + d.imoveis_atual + ' de ' + a.limite_imoveis + ' do seu plano.';
+    if (!d.admin) {
+      document.getElementById('resumo').textContent =
+        'Plano ' + a.plano_nome + ' (' + br(a.preco) + '/mês), ' + statusTexto + '.';
+      document.getElementById('uso').textContent =
+        'Imóveis: ' + d.imoveis_atual + ' de ' + a.limite_imoveis + ' do seu plano.';
+    }
 
     if (d.pendente) {
       document.getElementById('pendente').hidden = false;
@@ -96,7 +100,8 @@
       return '<div class="card"><span class="rotulo">' + esc(p.nome) + '</span>' +
         '<b>' + br(p.preco) + (p.preco ? '/mês' : '') + '</b>' +
         '<p>Até ' + p.limite_imoveis + ' imóvel(is)</p>' +
-        (atual ? '<p><span class="badge">Plano atual</span></p>'
+        (d.admin ? '<p>Entre com conta de proprietário para assinar.</p>'
+               : atual ? '<p><span class="badge">Plano atual</span></p>'
                : '<p><button type="button" data-plano="' + p.id + '">' +
                  (p.preco ? 'Assinar por Pix' : 'Voltar ao Grátis') + '</button></p>') +
         '</div>';

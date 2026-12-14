@@ -86,6 +86,13 @@ def _dono_id():
     return session.get("proprietario_id")
 
 
+def _logado_admin():
+    """True no login legado APP_PASSWORD: logado, mas sem conta de proprietário."""
+    from flask import session
+
+    return session.get("logado") is True and not session.get("proprietario_id")
+
+
 def _inquilino_sessao_id():
     """ID do inquilino logado, ou None. Sessão separada da do proprietário:
     chaves próprias (inquilino_logado/inquilino_id), nunca "logado"."""
@@ -544,8 +551,26 @@ def minha_assinatura():
     ]
     base = {"planos": planos, "cobranca_ativada": _pix_assinatura_config() is not None}
     if not dono:
+        if _logado_admin():
+            # Admin (senha única) não tem assinatura própria: vê a tela,
+            # os planos e as confirmações pendentes, mas não assina por
+            # nenhum proprietário (checagem de dono intacta).
+            return jsonify({
+                **base,
+                "ok": True,
+                "admin": True,
+                "assinatura": None,
+                "imoveis_atual": None,
+                "pendente": None,
+                "aviso": "Você entrou como administrador (senha única), "
+                         "não com uma conta de proprietário. Para ver seu "
+                         "plano, gerar o QR Code e testar a assinatura, "
+                         "saia e entre com o e-mail e a senha da sua conta "
+                         "de proprietário. As confirmações pendentes "
+                         "aparecem abaixo.",
+            })
         return jsonify({**base, "erro": "Entre com sua conta de proprietário "
-                        "para ver sua assinatura"}), 401
+                        "(e-mail e senha) para ver sua assinatura"}), 401
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -589,7 +614,13 @@ def assinar_plano():
     """
     dono = _dono_id()
     if not dono:
-        return jsonify({"erro": "Entre com sua conta de proprietário para assinar"}), 401
+        if _logado_admin():
+            return jsonify({"erro": "Você entrou como administrador (senha "
+                            "única). Saia e entre com o e-mail e a senha da "
+                            "sua conta de proprietário para assinar e gerar "
+                            "o QR Code."}), 403
+        return jsonify({"erro": "Entre com sua conta de proprietário "
+                        "(e-mail e senha) para assinar"}), 401
     limitado = _limitar("assinar", 10)
     if limitado:
         return limitado
@@ -657,7 +688,8 @@ def qr_pix_assinatura():
     """QR Code do Pix da mensalidade pendente do proprietário logado."""
     dono = _dono_id()
     if not dono:
-        return jsonify({"erro": "Faça login primeiro"}), 401
+        return jsonify({"erro": "Entre com sua conta de proprietário "
+                        "(e-mail e senha) para ver o QR Code da mensalidade"}), 401
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -679,7 +711,8 @@ def comprovante_assinatura():
     """Comprovante do Pix da mensalidade, aguardando confirmação do admin."""
     dono = _dono_id()
     if not dono:
-        return jsonify({"erro": "Faça login primeiro"}), 401
+        return jsonify({"erro": "Entre com sua conta de proprietário "
+                        "(e-mail e senha) para enviar o comprovante"}), 401
     arquivo = request.files.get("comprovante")
     if not arquivo or not arquivo.filename:
         return jsonify({"erro": "Envie o arquivo do comprovante"}), 400
