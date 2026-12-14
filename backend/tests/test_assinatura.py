@@ -12,7 +12,7 @@ def setup_function():
 def test_planos_e_limites():
     assert assinatura.PLANOS["gratis"] == {"nome": "Grátis", "preco": 0.0, "limite_imoveis": 1}
     assert assinatura.PLANOS["essencial"]["preco"] == 49.0
-    assert assinatura.PLANOS["essencial"]["limite_imoveis"] == 5
+    assert assinatura.PLANOS["essencial"]["limite_imoveis"] == 10
     assert assinatura.PLANOS["profissional"]["preco"] == 99.0
     assert assinatura.PLANOS["profissional"]["limite_imoveis"] == 20
 
@@ -23,7 +23,7 @@ def test_teste_valido_e_vencido_volta_ao_gratis():
         {"plano": "essencial", "assinatura_status": "teste",
          "teste_ate": hoje + timedelta(days=10)}, hoje=hoje)
     assert estado["plano_efetivo"] == "essencial"
-    assert estado["limite_imoveis"] == 5
+    assert estado["limite_imoveis"] == 10
     assert estado["dias_teste_restantes"] == 10
     vencido = assinatura.estado_assinatura(
         {"plano": "essencial", "assinatura_status": "teste",

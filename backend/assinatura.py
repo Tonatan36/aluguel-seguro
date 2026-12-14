@@ -2,7 +2,7 @@
 
 Desenho aprovado (14/12/2026), em modo de teste:
 - Grátis: R$ 0, 1 imóvel.
-- Essencial: R$ 49/mês, até 5 imóveis.
+- Essencial: R$ 49/mês, até 10 imóveis.
 - Profissional: R$ 99/mês, até 20 imóveis.
 - Quem chega ganha 30 dias de teste no Essencial; vencido o teste sem
   assinar, volta ao Grátis (não apaga nada, só não cadastra imóvel novo
@@ -17,7 +17,7 @@ from datetime import date, timedelta
 
 PLANOS = {
     "gratis": {"nome": "Grátis", "preco": 0.0, "limite_imoveis": 1},
-    "essencial": {"nome": "Essencial", "preco": 49.0, "limite_imoveis": 5},
+    "essencial": {"nome": "Essencial", "preco": 49.0, "limite_imoveis": 10},
     "profissional": {"nome": "Profissional", "preco": 99.0, "limite_imoveis": 20},
 }
 
