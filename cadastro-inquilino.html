@@ -99,6 +99,10 @@
       email: document.getElementById('email').value.trim(),
       telefone: document.getElementById('telefone').value.trim(),
       cpf: document.getElementById('cpf').value.trim(),
+      rg: document.getElementById('rg').value.trim(),
+      estado_civil: document.getElementById('estado').value.trim(),
+      profissao: document.getElementById('profissao').value.trim(),
+      endereco: document.getElementById('endereco').value.trim(),
       renda_mensal: parseFloat(document.getElementById('renda').value) || null,
       garantia_tipo: document.getElementById('garantia').value,
       garantia_detalhe: document.getElementById('garantia-detalhe').value.trim()
@@ -113,6 +117,7 @@
       document.getElementById('form-inquilino').reset();
     }).catch(function (err) {
       statusEl.textContent = ' Não gravou: ' + err.message;
+      statusEl.className = '';
     });
   });
 </script>

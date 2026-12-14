@@ -9,7 +9,9 @@ import calendar
 import hashlib
 import io
 import logging
+import math
 import os
+import re
 import threading
 import time
 from datetime import date
@@ -1441,44 +1443,111 @@ def listar_inquilinos():
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
+
+def _texto_cadastro(dados, campo):
+    """Texto opcional de cadastro: vazio/espaços viram None (não '' ).
+
+    Importante para inquilinos.email: o índice único do login ignora
+    NULL e '', mas normalizar aqui evita e-mail só com espaços e
+    valores não-texto quebrando a rota com erro interno.
+    """
+    valor = dados.get(campo)
+    if valor is None:
+        return None
+    if not isinstance(valor, str):
+        raise ValueError(f"O campo {campo} precisa ser texto")
+    return valor.strip() or None
+
+
+def _erro_banco_cadastro_inquilino(exc):
+    """Traduz erro do Postgres ao salvar inquilino para pt-BR acionável.
+
+    Não devolve SQL nem dados de outro cadastro. O caso real mais
+    provável é o índice único idx_inquilinos_email_login (migração
+    005): cadastrar de novo com e-mail já usado caía no genérico
+    "Erro interno, tente novamente".
+    """
+    pgcode = getattr(exc, "pgcode", None)
+    diag = getattr(exc, "diag", None)
+    constraint = (getattr(diag, "constraint_name", "") or "").lower()
+    coluna = getattr(diag, "column_name", None)
+    if pgcode == "23505":  # unique_violation
+        if "email" in constraint:
+            return ("Esse e-mail já está cadastrado para outro inquilino. "
+                    "Use outro e-mail ou deixe o e-mail em branco."), 409
+        return ("Já existe um inquilino com um dado repetido (e-mail ou documento). "
+                "Confira os dados ou deixe o e-mail em branco."), 409
+    if pgcode in ("42703", "42P01"):  # undefined_column / undefined_table
+        detalhe = f" ({coluna})" if coluna else ""
+        return (f"Falta uma migração no banco{detalhe}. Rode as migrações "
+                "001 a 006 no SQL Editor do Neon e tente de novo."), 500
+    if pgcode == "23502":  # not_null_violation
+        return "Falta um campo obrigatório do inquilino. Confira o nome e tente de novo.", 400
+    if pgcode == "22003":  # numeric_value_out_of_range
+        return "A renda mensal está grande demais. Confira o valor e tente de novo.", 400
+    if pgcode in ("22P02", "22007", "22008", "23514"):
+        return "Algum dado do inquilino está inválido. Confira e-mail, CPF e renda e tente de novo.", 400
+    return "Não foi possível salvar o inquilino agora. Tente novamente em instantes.", 500
+
+
 @app.post("/api/inquilinos")
 def criar_inquilino():
     limitado = _limitar("cadastro", 10)
     if limitado:
         return limitado
     dados = request.get_json(silent=True) or {}
-    nome = (dados.get("nome") or "").strip()
+    if not isinstance(dados, dict):
+        return jsonify({"erro": "Dados do inquilino inválidos"}), 400
+    try:
+        nome = _texto_cadastro(dados, "nome")
+        email = _texto_cadastro(dados, "email")
+        telefone = _texto_cadastro(dados, "telefone")
+        cpf = _texto_cadastro(dados, "cpf")
+        rg = _texto_cadastro(dados, "rg")
+        estado_civil = _texto_cadastro(dados, "estado_civil")
+        profissao = _texto_cadastro(dados, "profissao")
+        endereco = _texto_cadastro(dados, "endereco")
+        garantia_tipo = _texto_cadastro(dados, "garantia_tipo")
+        garantia_detalhe = _texto_cadastro(dados, "garantia_detalhe")
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
     if not nome:
         return jsonify({"erro": "Falta o nome do inquilino"}), 400
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return jsonify({"erro": "E-mail do inquilino inválido. Confira ou deixe em branco."}), 400
+    if garantia_tipo and garantia_tipo not in (
+            "fiador", "seguro_fianca", "caucao", "sem_garantia"):
+        return jsonify({"erro": "Tipo de garantia inválido"}), 400
     renda = dados.get("renda_mensal")
     if renda not in (None, ""):
         try:
             renda = float(renda)
         except (TypeError, ValueError):
-            return jsonify({"erro": "renda_mensal precisa ser número"}), 400
+            return jsonify({"erro": "Renda mensal precisa ser número"}), 400
+        if not math.isfinite(renda) or renda < 0 or renda > 9999999999.99:
+            return jsonify({"erro": "Renda mensal inválida. Confira o valor e tente de novo."}), 400
     else:
         renda = None
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                if email:
+                    # Mesmo critério do índice único do login (lower(email)).
+                    cur.execute(
+                        "select id from inquilinos where lower(email)=lower(%s) limit 1",
+                        (email,),
+                    )
+                    if cur.fetchone():
+                        return jsonify({"erro": "Esse e-mail já está cadastrado para outro "
+                                                "inquilino. Use outro e-mail ou deixe o "
+                                                "e-mail em branco."}), 409
                 cur.execute(
                     "insert into inquilinos "
                     "(nome, email, telefone, cpf, rg, estado_civil, profissao, endereco, renda_mensal, "
                     " garantia_tipo, garantia_detalhe) "
                     "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
-                    (
-                        nome,
-                        dados.get("email") or None,
-                        dados.get("telefone") or None,
-                        dados.get("cpf") or None,
-                        dados.get("rg") or None,
-                        dados.get("estado_civil") or None,
-                        dados.get("profissao") or None,
-                        dados.get("endereco") or None,
-                        renda,
-                        dados.get("garantia_tipo") or None,
-                        dados.get("garantia_detalhe") or None,
-                    ),
+                    (nome, email, telefone, cpf, rg, estado_civil, profissao,
+                     endereco, renda, garantia_tipo, garantia_detalhe),
                 )
                 inquilino = cur.fetchone()
                 cur.execute(
@@ -1489,8 +1558,9 @@ def criar_inquilino():
             conn.commit()
         return jsonify({"ok": True, "id": str(inquilino["id"])}), 201
     except Exception as exc:  # noqa: BLE001
-        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
-
+        logger.exception("erro ao salvar inquilino: %s", exc)
+        mensagem, status = _erro_banco_cadastro_inquilino(exc)
+        return jsonify({"erro": mensagem}), status
 
 @app.get("/api/contratos")
 def listar_contratos():
