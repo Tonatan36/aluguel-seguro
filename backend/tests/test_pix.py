@@ -59,3 +59,58 @@ def test_valor_por_extenso_rejeita_zero_ou_negativo():
     for valor in (0, -100):
         with pytest.raises(ValueError):
             valor_por_extenso(valor)
+
+
+def _parse_tlv(payload):
+    campos, i = {}, 0
+    while i < len(payload):
+        codigo, tamanho = payload[i:i + 2], int(payload[i + 2:i + 4])
+        campos[codigo] = payload[i + 4:i + 4 + tamanho]
+        i += 4 + tamanho
+    assert i == len(payload)
+    return campos
+
+
+def test_estrutura_brcode_assinatura_49():
+    payload = gerar_copia_e_cola(
+        "(83) 90000-0000", "Ewerton Natan dos Santos Silva",
+        "João Pessoa", 49, "ASSINABC123")
+    campos = _parse_tlv(payload)
+    assert campos["00"] == "01" and campos["01"] == "11"
+    conta = _parse_tlv(campos["26"])
+    assert conta["00"] == "br.gov.bcb.pix"
+    assert conta["01"] == "+5583900000000"  # telefone vira +55...
+    assert campos["53"] == "986" and campos["54"] == "49.00"
+    assert campos["58"] == "BR"
+    assert campos["59"] == "EWERTON NATAN DOS SANTOS"  # sem acento, até 25
+    assert campos["60"] == "JOAO PESSOA"  # até 15
+    assert _parse_tlv(campos["62"])["05"] == "ASSINABC123"
+    assert campos["63"] == crc16(payload[:-4]) == _crc16_independente(payload[:-4])
+
+
+def test_normalizacao_chave_digitada_a_mao():
+    from pix import normalizar_chave_pix
+
+    assert normalizar_chave_pix("(83) 90000-0000") == "+5583900000000"
+    assert normalizar_chave_pix("83 90000 0000") == "+5583900000000"
+    assert normalizar_chave_pix("+55 83 90000-0000") == "+5583900000000"
+    assert normalizar_chave_pix("123.456.789-00") == "12345678900"
+    assert normalizar_chave_pix("12.345.678/0001-90") == "12345678000190"
+    assert normalizar_chave_pix(" Teste@Pix.COM ") == "teste@pix.com"
+    assert normalizar_chave_pix('"chave@pix.com"') == "chave@pix.com"
+    assert normalizar_chave_pix("ASSINATURA_CHAVE_PIX=chave@pix.com") == "chave@pix.com"
+    uuid = "123E4567-E89B-12D3-A456-426614174000"
+    assert normalizar_chave_pix(uuid) == uuid.lower()
+    # Número puro de 11 dígitos pode ser CPF: não inventa +55.
+    assert normalizar_chave_pix("12345678900") == "12345678900"
+
+
+def test_nome_cidade_com_acento_e_aspas():
+    payload = gerar_copia_e_cola(
+        "chave@pix.com", '"José Ávila Conceição da Silva Sauro"',
+        "'São José dos Campos'", 49, "ASSINXYZ")
+    campos = _parse_tlv(payload)
+    assert len(campos["59"]) <= 25 and campos["59"].isascii()
+    assert campos["59"] == campos["59"].upper()
+    assert len(campos["60"]) <= 15 and campos["60"] == "SAO JOSE DOS CA"
+    assert campos["63"] == _crc16_independente(payload[:-4])
