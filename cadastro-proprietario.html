@@ -23,13 +23,18 @@
 <header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu"><a href="/">Painel</a><a href="/cadastro-imovel.html">Imóveis</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><a href="/vistoria.html">Vistoria</a></nav></header>
 
 <h1>Cadastro de proprietário</h1>
-<p class="aviso">Com a chave Pix, o dinheiro do aluguel cai direto na conta do proprietário, sem taxa. Informe também a cidade, que vai no QR Code do Pix.</p>
+<p class="aviso">É com o <strong>e-mail + senha</strong> deste cadastro que o proprietário entra no app. Com a chave Pix, o dinheiro do aluguel cai direto na conta dele, sem taxa.</p>
 
 <form id="form-proprietario">
   <label for="nome">Nome *</label>
   <input id="nome" required>
-  <label for="email">E-mail *</label>
-  <input id="email" type="email" required>
+  <label for="email">E-mail * (é o login da conta)</label>
+  <input id="email" type="email" required autocomplete="email">
+  <label for="senha">Senha da conta *</label>
+  <input id="senha" type="password" minlength="6" autocomplete="new-password" placeholder="6 ou mais caracteres">
+  <label for="senha-confirmacao">Confirmar a senha *</label>
+  <input id="senha-confirmacao" type="password" minlength="6" autocomplete="new-password" placeholder="Repita a senha">
+  <p class="aviso">Preencha a senha para criar o acesso ou trocar a senha. Se o proprietário já tem senha e você só está corrigindo outro dado, deixe os dois campos de senha em branco.</p>
   <label for="telefone">Telefone</label>
   <input id="telefone">
   <label for="cpf">CPF/CNPJ</label>
@@ -46,8 +51,6 @@
   <input id="chave" required>
   <label for="cidade">Cidade *</label>
   <input id="cidade" value="João Pessoa" required>
-  <label for="senha">Senha da conta (para entrar com e-mail + senha; deixe em branco para não trocar)</label>
-  <input id="senha" type="password" minlength="6">
   <button type="submit">Salvar proprietário</button>
   <span id="status" role="status"></span>
 </form>
@@ -61,8 +64,9 @@
   function carregar() {
     fetch(API + '/api/proprietarios').then(function (r) { return r.json(); }).then(function (dados) {
       var ul = document.getElementById('proprietarios');
+      var esc = function (v) { var d = document.createElement('div'); d.textContent = v || ''; return d.innerHTML; };
       ul.innerHTML = Array.isArray(dados) && dados.length
-        ? dados.map(function (p) { return '<li>' + p.nome + ' · ' + p.email + ' · Pix: ' + (p.chave_pix || 'sem chave') + '</li>'; }).join('')
+        ? dados.map(function (p) { return '<li>' + esc(p.nome) + ' · ' + esc(p.email) + ' · Pix: ' + esc(p.chave_pix || 'sem chave') + (p.tem_senha ? ' · senha definida' : ' · sem senha (não entra com e-mail)') + '</li>'; }).join('')
         : '<li>Nenhum proprietário ainda.</li>';
     });
   }
@@ -70,6 +74,10 @@
   document.getElementById('form-proprietario').addEventListener('submit', function (e) {
     e.preventDefault();
     var statusEl = document.getElementById('status');
+    var senha = document.getElementById('senha').value;
+    var confirmacao = document.getElementById('senha-confirmacao').value;
+    if ((senha || confirmacao) && senha.length < 6) { statusEl.textContent = ' A senha precisa de 6 ou mais caracteres.'; statusEl.className = ''; return; }
+    if (senha !== confirmacao) { statusEl.textContent = ' As senhas não conferem. Digite a mesma senha nos dois campos.'; statusEl.className = ''; return; }
     fetch(API + '/api/proprietarios', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -83,11 +91,14 @@
         endereco: document.getElementById('endereco').value,
         chave_pix: document.getElementById('chave').value,
         cidade: document.getElementById('cidade').value,
-        senha: document.getElementById('senha').value
+        senha: document.getElementById('senha').value,
+        senha_confirmacao: document.getElementById('senha-confirmacao').value
       })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
-      statusEl.textContent = ' Proprietário salvo com sucesso.';
+      statusEl.textContent = ' ' + (res.j.mensagem || 'Proprietário salvo com sucesso.');
+      document.getElementById('senha').value = '';
+      document.getElementById('senha-confirmacao').value = '';
       statusEl.className = 'ok';
       carregar();
     }).catch(function (err) { statusEl.textContent = ' Não gravou: ' + err.message; });

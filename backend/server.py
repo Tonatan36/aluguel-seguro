@@ -314,7 +314,7 @@ def cadastro():
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("select id from proprietarios where email=%s", (email,))
+                cur.execute("select id from proprietarios where lower(email)=%s", (email,))
                 if cur.fetchone():
                     return jsonify({"erro": "Esse e-mail já tem uma conta. Faça login."}), 400
                 cur.execute(
@@ -354,7 +354,7 @@ def login():
         try:
             with get_conn() as conn:
                 with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                    cur.execute("select id, senha_hash from proprietarios where email=%s", (email,))
+                    cur.execute("select id, senha_hash from proprietarios where lower(email)=%s", (email,))
                     row = cur.fetchone()
             if row and row.get("senha_hash") and check_password_hash(row["senha_hash"], senha):
                 session.pop("inquilino_logado", None); session.pop("inquilino_id", None)
@@ -1269,13 +1269,15 @@ def listar_proprietarios():
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 if dono:
                     cur.execute(
-                        "select id, nome, email, telefone, chave_pix, cidade "
+                        "select id, nome, email, telefone, chave_pix, cidade, "
+                        "(senha_hash is not null) as tem_senha "
                         "from proprietarios where id=%s order by nome",
                         (dono,),
                     )
                 else:
                     cur.execute(
-                        "select id, nome, email, telefone, chave_pix, cidade "
+                        "select id, nome, email, telefone, chave_pix, cidade, "
+                        "(senha_hash is not null) as tem_senha "
                         "from proprietarios order by nome"
                     )
                 return jsonify(cur.fetchall())
@@ -1290,13 +1292,38 @@ def criar_proprietario():
         return limitado
     dados = request.get_json(silent=True) or {}
     nome = (dados.get("nome") or "").strip()
-    email = (dados.get("email") or "").strip()
+    # Login compara em minúsculas: salvar normalizado evita "não entra".
+    email = (dados.get("email") or "").strip().lower()
     if not nome or not email:
-        return jsonify({"erro": "Faltam nome ou email do proprietário"}), 400
-    senha_hash = generate_password_hash(dados["senha"]) if (dados.get("senha") or "") else None
+        return jsonify({"erro": "Informe o nome e o e-mail do proprietário"}), 400
+    if "@" not in email or " " in email:
+        return jsonify({"erro": "E-mail inválido. Confira o e-mail do proprietário."}), 400
+    senha = dados.get("senha") or ""
+    confirmacao = dados.get("senha_confirmacao")
+    if confirmacao is not None and senha != (confirmacao or ""):
+        return jsonify({"erro": "As senhas não conferem. Digite a mesma senha nos dois campos."}), 400
+    if senha and len(senha) < 6:
+        return jsonify({"erro": "A senha precisa de 6 ou mais caracteres"}), 400
+    # Senha em branco = não trocar (coalesce no upsert mantém a atual).
+    senha_hash = generate_password_hash(senha) if senha else None
+    dono = _dono_id()
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                if dono:
+                    # Conta própria só edita a si mesma: nunca define a
+                    # senha (nem os dados) de outro proprietário pelo e-mail.
+                    cur.execute(
+                        "select id from proprietarios where lower(email)=%s", (email,))
+                    existente = cur.fetchone()
+                    if not existente or str(existente["id"]) != str(dono):
+                        return jsonify({"erro": "Você só pode alterar o seu próprio cadastro de proprietário."}), 403
+                # Cadastro antigo pode ter e-mail com maiúsculas: normaliza
+                # para o upsert por e-mail atualizar a mesma conta.
+                cur.execute(
+                    "update proprietarios set email=%s where lower(email)=%s",
+                    (email, email),
+                )
                 cur.execute(
                     "insert into proprietarios "
                     "(nome, email, telefone, cpf_cnpj, rg, estado_civil, profissao, endereco, chave_pix, cidade, senha_hash) "
@@ -1328,9 +1355,18 @@ def criar_proprietario():
                     (f"Proprietário cadastrado: {nome}",),
                 )
             conn.commit()
-        return jsonify({"ok": True, "id": str(proprietario["id"])}), 201
+        mensagem = (
+            "Proprietário salvo. Agora ele entra com esse e-mail e a senha definida."
+            if senha else
+            "Proprietário salvo. A senha anterior foi mantida (campo em branco não troca a senha)."
+        )
+        return jsonify({"ok": True, "id": str(proprietario["id"]),
+                        "senha_definida": bool(senha), "mensagem": mensagem}), 201
     except Exception as exc:  # noqa: BLE001
-        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        logger.exception("erro: %s", exc)
+        if getattr(exc, "pgcode", None) in ("42703", "42P01"):
+            return jsonify({"erro": "Falta rodar a migração do cadastro de proprietário no banco (senha_hash)."}), 500
+        return jsonify({"erro": "Não foi possível salvar o proprietário. Tente novamente."}), 500
 
 
 @app.get("/api/imoveis")

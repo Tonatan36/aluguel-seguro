@@ -31,7 +31,10 @@
   <h2>1. Proprietário</h2>
   <p>Se você já tem conta, o proprietário é você — pule para o passo 2. Senão, cadastre o proprietário do imóvel.</p>
   <label>Nome *<input id="p-nome" placeholder="Nome do proprietário"></label>
-  <label>E-mail *<input id="p-email" type="email" placeholder="E-mail"></label>
+  <label>E-mail * (é o login da conta)<input id="p-email" type="email" placeholder="E-mail" autocomplete="email"></label>
+  <label>Senha da conta<input id="p-senha" type="password" minlength="6" autocomplete="new-password" placeholder="6 ou mais caracteres"></label>
+  <label>Confirmar a senha<input id="p-senha-confirmacao" type="password" minlength="6" autocomplete="new-password" placeholder="Repita a senha"></label>
+  <p>É com esse e-mail + senha que o proprietário entra depois. Deixe em branco só se ele já tem senha e você não quer trocar.</p>
   <label>Telefone<input id="p-telefone" placeholder="(83) 99999-9999"></label>
   <label>Chave Pix<input id="p-pix" placeholder="CPF, e-mail, telefone ou aleatória"></label>
   <label>Cidade<input id="p-cidade" placeholder="João Pessoa"></label>
@@ -128,7 +131,7 @@ function obrigatorio(valor, campo) {
 document.getElementById('btn-p1').addEventListener('click', function () {
   var el = document.getElementById('s1');
   try {
-    var dados = { nome: obrigatorio(document.getElementById('p-nome').value, 'o nome do proprietário'), email: obrigatorio(document.getElementById('p-email').value, 'o e-mail do proprietário'), telefone: document.getElementById('p-telefone').value, chave_pix: document.getElementById('p-pix').value, cidade: document.getElementById('p-cidade').value };
+    var dados = { nome: obrigatorio(document.getElementById('p-nome').value, 'o nome do proprietário'), email: obrigatorio(document.getElementById('p-email').value, 'o e-mail do proprietário'), telefone: document.getElementById('p-telefone').value, chave_pix: document.getElementById('p-pix').value, cidade: document.getElementById('p-cidade').value, senha: document.getElementById('p-senha').value, senha_confirmacao: document.getElementById('p-senha-confirmacao').value };
   } catch (e) { el.textContent = ' ' + e.message; return; }
   post('/api/proprietarios', dados).then(function (res) {
     if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
