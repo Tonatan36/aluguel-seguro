@@ -60,12 +60,39 @@ Não mande a connection string no chat. Ela fica só no `.env` local:
 
 O app já está pronto para deploy com `Procfile`, `render.yaml` e `Dockerfile` (gunicorn). No Render/Railway, configure as variáveis `DATABASE_URL` (Neon), `APP_PASSWORD` e `APP_SECRET`. Atenção: `backend/uploads/` é disco local — em deploy, use um storage (ex.: S3/Cloudflare R2) para fotos e comprovantes não se perderem a cada deploy.
 
-## Job diário: cobranças em atraso
+## Job diário: atraso + lembretes automáticos
 
-`POST /api/jobs/atualizar-atrasos` muda cobranças `pendente` vencidas para `atrasado` e registra um evento na timeline por cobrança. Para agendar no Render (Cron Jobs, plano pago):
-1. Crie um Cron Job apontando para `https://SEU-APP.onrender.com/api/jobs/atualizar-atrasos`, método POST, todo dia de manhã (ex.: `0 9 * * *`).
-2. Defina `CRON_TOKEN` nas variáveis do Web Service com uma senha longa e aleatória, e no Cron Job envie o header `X-Cron-Token: <mesmo valor>`.
-3. Sem `CRON_TOKEN` no ambiente, o endpoint aceita sem token (só use assim no modo local).
+`POST /api/jobs/atualizar-atrasos` (ou `/api/jobs/lembretes`) faz duas coisas:
+1. Muda cobranças `pendente` vencidas para `atrasado` (+ evento na timeline).
+2. Gera lembretes **3 dias antes, no vencimento e em atraso** (uma vez por
+   cobrança e tipo, sem repetir) e registra cada um na timeline:
+   - **Com e-mail configurado** (`BREVO_API_KEY` ou `RESEND_API_KEY` +
+     `EMAIL_FROM` no ambiente) e inquilino com e-mail: envia de verdade
+     pelo provedor. Se falhar, fica `erro_email` com link de WhatsApp pronto.
+   - **Sem provedor**: nenhum e-mail é fingido — o lembrete entra na fila
+     `lembretes_cobranca` como `aguardando_whatsapp`, com link wa.me pronto
+     no Painel ("Lembretes automáticos") para o proprietário tocar e enviar.
+     WhatsApp automático de verdade exigiria API oficial/gateway pago.
+   - Inquilino sem e-mail nem telefone: `sem_contato`, registrado para
+     o proprietário resolver o cadastro.
+   - `APP_BASE_URL` (endereço público do app) coloca o link da área do
+     inquilino dentro da mensagem.
+   - Sem a migração 008, o job continua marcando atrasos e só avisa
+     `migracao_pendente` nos lembretes.
+
+### Agendar sem custo pago novo
+
+O Render Cron Job é pago; alternativas gratuitas chamando o endpoint
+1x/dia de manhã (ele também acorda o app no plano free):
+- **Cron externo gratuito** (ex.: cron-job.org): POST para
+  `https://SEU-APP.onrender.com/api/jobs/lembretes`, todo dia ~9h,
+  header `X-Cron-Token` com o valor de `CRON_TOKEN`.
+- **GitHub Actions** (repo público): workflow com `schedule` rodando
+  `curl -X POST -H "X-Cron-Token: ${{ secrets.CRON_TOKEN }}" https://SEU-APP.onrender.com/api/jobs/lembretes`
+  (o horário do GitHub pode atrasar alguns minutos).
+Defina `CRON_TOKEN` nas variáveis do Render com uma senha longa e
+aleatória. Sem `CRON_TOKEN` no ambiente, o endpoint aceita sem token
+(só use assim no modo local).
 
 ## Dossiê e recibo
 
@@ -80,7 +107,11 @@ O app já está pronto para deploy com `Procfile`, `render.yaml` e `Dockerfile` 
 
 ## Lembretes de vencimento
 
-Hoje os lembretes são manuais: na tela de Pagamentos, cada cobrança pendente tem botões de WhatsApp ("Lembrar 3 dias antes", "Lembrar no dia" e "Lembrar atraso") com a mensagem pronta (valor, vencimento e link da área do inquilino) — o proprietário só toca e envia. O envio automático por e-mail (Brevo ou Resend, grátis) é o próximo passo: precisa de uma conta no provedor e da chave no `.env`.
+Além do job diário acima, na tela de Pagamentos cada cobrança pendente
+continua com botões manuais de WhatsApp ("Lembrar 3 dias antes",
+"Lembrar no dia" e "Lembrar atraso") com a mensagem pronta. A fila do
+job aparece no Painel em "Lembretes automáticos" e em `GET /api/lembretes`
+(só do proprietário dono).
 
 ## Migrações
 
@@ -93,7 +124,7 @@ Hoje os lembretes são manuais: na tela de Pagamentos, cada cobrança pendente t
 - Trocar senha: proprietário logado em Painel > Minha senha (`POST /api/me/senha`); inquilino em `POST /api/inquilino/me/senha`.
 - Esqueceu a senha (sem e-mail externo): o proprietário redefine a do inquilino na tela de Contratos (Criar/redefinir login, ou `POST /api/inquilinos/<id>/redefinir-senha` mantendo o e-mail); o admin (login `APP_PASSWORD`) redefine a de um proprietário em `POST /api/proprietarios/<id>/redefinir-senha`. Proprietário com conta própria não redefine a de outro (403).
 - Recuperação por e-mail: preparada e **desligada sem provedor**. `POST /api/recuperar-senha` responde sempre genérico (não revela se o e-mail existe) e só envia quando houver conta Brevo/Resend com `BREVO_API_KEY` ou `RESEND_API_KEY` + `EMAIL_FROM` no ambiente — falta ainda a tabela de token para o link, então hoje nenhum e-mail sai.
-- Alertas no Painel: vencidos, vencendo em até 3 dias (com link de WhatsApp pronto), contratos vencendo em 60 dias e reajuste anual próximo (`alertas` em `GET /api/dashboard`). Sem envio automático.
+- Alertas no Painel: vencidos, vencendo em até 3 dias (com link de WhatsApp pronto), contratos vencendo em 60 dias e reajuste anual próximo (`alertas` em `GET /api/dashboard`), mais a fila de lembretes aguardando WhatsApp (`lembretes_pendentes`).
 - Menu simples (14/12): Painel, Novo aluguel, Contratos e Pagamentos na frente; Cadastrar imóvel, Inquilinos, Novo contrato, Meus dados, Vistoria com fotos e Minha assinatura dentro de "Mais", em todas as telas do proprietário. Painel com atalhos grandes, os 3 números principais (entrou no mês, em atraso, próximo vencimento) e alertas com botão direto "Cobrar no WhatsApp"/"Ver contrato". Nenhuma funcionalidade removida; sem migração.
 - Contratos: botões Área do inquilino, Copiar link do inquilino e Baixar dossiê em cada contrato.
 - Rate limit em memória por IP: login proprietário/inquilino 20 tentativas/15 min, cadastro e recuperar-senha 10/15 min (429 ao estourar). Conta por processo — com várias instâncias, cada uma conta separado.
@@ -140,3 +171,38 @@ Sem as três variáveis, Minha assinatura mostra **“a cobrança ainda não foi
 - Resumo simples em linguagem clara (renda x aluguel, garantia, restrição informada, documentos), **sem score e sem dado de crédito inventado**. O app não consulta Serasa/SPC sozinho; consulta real é etapa futura, paga e com autorização expressa do inquilino.
 - Decisão registrada com data na linha do tempo do contrato e no dossiê PDF. Análise é interna: o inquilino não vê análise nem decisão; checagem de dono nas rotas `GET/POST /api/contratos/<id>/analise-inquilino`.
 - Migração: `migrations/007-analise-inquilino.sql` (idempotente, tabela `analises_inquilino`) — rodar 1 vez no SQL Editor do Neon. Sem ela, a tela avisa e não salva.
+
+## Reajuste com índice oficial (IPCA/IGP-M)
+
+- No Painel, em "Reajuste do aluguel", **Buscar índice oficial** consulta
+  o SGS do Banco Central (séries 433 IPCA e 189 IGP-M, variação mensal) e
+  mostra o acumulado composto dos últimos 12 meses publicados, com
+  período, fonte e data da consulta (`GET /api/contratos/<id>/reajuste/indice`).
+- **Nada é aplicado sozinho**: o proprietário confere e clica em Aplicar,
+  confirmando na tela; o POST exige `confirmado: true` e registra na
+  timeline índice, período e fonte. Percentual manual continua valendo
+  (fallback quando a fonte não responde ou o índice é outro).
+- Cache em memória de 12h por índice para não martelar a fonte.
+
+## Aceite no app (além do gov.br)
+
+- Proprietário (em Contratos) e inquilino (na área dele) registram o
+  aceite digitando o nome e marcando que leram e aceitam: fica gravado
+  nome, CPF mascarado (se já houver no cadastro), data/hora, IP,
+  navegador e **hash SHA-256 dos dados essenciais do contrato** — se o
+  contrato mudar, o hash muda e o aceite antigo não vale para a versão nova.
+- É **registro interno complementar: não substitui a assinatura no
+  gov.br** nem muda o status do contrato. Entra na timeline e no dossiê.
+- Migração: `migrations/008-lembretes-aceite.sql` (tabelas
+  `lembretes_cobranca` e `aceites_contrato`, idempotente). Sem ela, o
+  aceite avisa e não salva; o job de atrasos segue funcionando.
+
+## Histórico do inquilino
+
+- Em Contratos, botão **Histórico do inquilino** (também no menu "Mais",
+  `historico-inquilino.html`): pagos em dia/atrasados com dias de atraso,
+  média e maior atraso, vencidos em aberto, total recebido/em aberto,
+  pedidos de manutenção por status e decisão da análise.
+- Só o proprietário dono vê (`GET /api/inquilinos/<id>/historico` com
+  checagem de dono; outro proprietário e o próprio inquilino recebem 403).
+  Sem score inventado: só conta o que está registrado.

@@ -32,7 +32,7 @@ def _texto(valor, padrao="não informado"):
     return _escape(str(valor))
 
 
-def gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagamentos, eventos, analise=None):
+def gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagamentos, eventos, analise=None, aceites=None):
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=2 * cm, bottomMargin=2 * cm, leftMargin=2 * cm, rightMargin=2 * cm)
     estilos = getSampleStyleSheet()
@@ -139,7 +139,22 @@ def gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagam
             f"em {_data(analise.get('decisao_em'))}. "
             f"Observação: {_v(analise, 'decisao_observacao', 'sem observação')}.")
 
-    add("6 — Linha do tempo (eventos)" if analise else "5 — Linha do tempo (eventos)", subtitulo)
+    numero = 6 if analise else 5
+    if aceites:
+        add(f"{numero} — Aceite registrado no app (além do gov.br)", subtitulo)
+        add("Registro interno complementar: nome, CPF mascarado, data/hora, "
+            "IP e hash dos dados do contrato no momento do aceite. "
+            "Não substitui a assinatura no gov.br.")
+        for aceite in aceites:
+            papel = "Proprietário" if aceite.get("papel") == "proprietario" else "Inquilino"
+            add(f"• {papel}: {_texto(aceite.get('nome'))} — CPF "
+                f"{_texto(aceite.get('cpf_mascarado'), 'não informado')}, "
+                f"aceito em {_data(aceite.get('aceito_em'))}, "
+                f"IP {_texto(aceite.get('ip'), 'não registrado')}, "
+                f"hash {_texto(aceite.get('hash_contrato'))}.")
+        numero += 1
+
+    add(f"{numero} — Linha do tempo (eventos)", subtitulo)
     if eventos:
         for evento in eventos:
             add(f"• {_data(evento.get('criado_em'))} — {_texto(evento.get('tipo'))}: {_texto(evento.get('descricao'))} (ator: {_texto(evento.get('ator'), 'app')}).")

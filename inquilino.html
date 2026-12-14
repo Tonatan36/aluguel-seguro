@@ -67,7 +67,27 @@ else fetch(API + '/api/inquilino/' + id).then(function (r) { return r.json(); })
     '<label>Foto (URL, opcional)<br><input id="man-foto" placeholder="https://..."></label><br>' +
     '<button type="submit">Pedir manutenção</button> <span id="man-status"></span></form>' +
     '<p>Seu pedido fica registrado no aluguel e o proprietário vê no painel.</p>';
-  document.getElementById('conteudo').insertAdjacentHTML('beforeend', manut);
+  var aceite = '<h2>Aceite no app</h2>' +
+    '<p>Registro interno complementar, com nome, data/hora, IP e hash do contrato. Não substitui a assinatura no gov.br.</p>' +
+    '<form id="form-aceite"><label>Seu nome completo<br><input id="aceite-nome" required placeholder="Nome completo"></label><br>' +
+    '<label><input type="checkbox" id="aceite-check"> Li o contrato e aceito as condições registradas no Aluguel Seguro.</label><br>' +
+    '<button type="submit">Registrar meu aceite</button> <span id="aceite-status"></span></form>';
+  document.getElementById('conteudo').insertAdjacentHTML('beforeend', aceite + manut);
+  document.getElementById('form-aceite').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var nome = document.getElementById('aceite-nome').value.trim();
+    if (nome.length < 3 || !document.getElementById('aceite-check').checked) {
+      document.getElementById('aceite-status').textContent = ' Digite seu nome completo e marque o aceite.'; return;
+    }
+    fetch(API + '/api/inquilino/' + id + '/aceite', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: nome, aceito: true })
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      document.getElementById('aceite-status').textContent = j.ok
+        ? ' Aceite registrado no app. Ele não substitui a assinatura no gov.br.'
+        : ' ' + (j.erro || 'Erro ao registrar.');
+    });
+  });
   document.getElementById('form-manut').addEventListener('submit', function (e) {
     e.preventDefault();
     fetch(API + '/api/inquilino/' + id + '/manutencoes', {

@@ -28,6 +28,7 @@ from werkzeug.utils import secure_filename
 
 import qrcode
 
+from aceite import TEXTO_ACEITE, hash_contrato, mascarar_cpf, validar_aceite
 from analise import DECISAO_ROTULOS, normalizar_analise, resumo_risco
 from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca  # noqa: F401 - Asaas é opcional (aluguel)
 from assinatura import (
@@ -39,6 +40,17 @@ from assinatura import (
     proximo_vencimento_apos_pagamento,
 )
 from dossie import gerar_pdf_dossie
+from historico import dias_atraso_pagamento, resumo_manutencoes, resumo_pagamentos
+from indices import buscar_indice, normalizar_indice
+from lembretes import (
+    decidir_canal,
+    enviar_email,
+    link_whatsapp,
+    mensagem_lembrete,
+    provedor_email,
+    rotulo_tipo,
+    tipo_lembrete,
+)
 from pdf_contrato import gerar_pdf_contrato
 from pix import gerar_copia_e_cola, gerar_txid
 from recibo import gerar_pdf_recibo
@@ -129,6 +141,7 @@ def _proteger():
         "/api/health",
         "/api/webhooks/asaas",
         "/api/jobs/atualizar-atrasos",
+        "/api/jobs/lembretes",
     ):
         # Área do inquilino é por link do contrato, sem login do proprietário.
         if request.path.startswith("/api/inquilino/"):
@@ -278,10 +291,7 @@ def _email_recuperacao_configurado():
     BREVO_API_KEY ou RESEND_API_KEY + EMAIL_FROM. Sem isso, nenhum e-mail
     é enviado — a redefinição é feita pelo proprietário/admin no app.
     """
-    return bool(
-        (os.environ.get("BREVO_API_KEY", "").strip() or os.environ.get("RESEND_API_KEY", "").strip())
-        and os.environ.get("EMAIL_FROM", "").strip()
-    )
+    return provedor_email() is not None
 
 
 @app.get("/api/health")
@@ -1185,12 +1195,113 @@ def recibo_proprietario(pagamento_id):
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
-@app.post("/api/jobs/atualizar-atrasos")
-def job_atualizar_atrasos():
-    """Job diário: pendente vencido vira atrasado e registra evento na timeline.
+def _tabela_existe(cur, tabela):
+    cur.execute(
+        "select 1 from information_schema.tables "
+        "where table_schema='public' and table_name=%s", (tabela,))
+    return cur.fetchone() is not None
 
-    Protegido por CRON_TOKEN quando a variável está definida (header
-    X-Cron-Token). Sem CRON_TOKEN no ambiente, permite sem token (modo local).
+
+def _processar_lembretes(cur, hoje=None):
+    """Gera lembretes devidos (3 dias antes / vencimento / atraso).
+
+    E-mail só sai com provedor configurado; sem provedor, entra na
+    fila com link de WhatsApp pronto (aguardando o proprietário) ou
+    sem_contato. Nunca finge envio. Chave única pagamento+tipo evita
+    repetir. Devolve contadores; sem migração 008, avisa e não gera.
+    """
+    hoje = hoje or date.today()
+    resultado = {"gerados": 0, "enviados_email": 0,
+                 "aguardando_whatsapp": 0, "sem_contato": 0,
+                 "erro_email": 0, "migracao_pendente": False,
+                 "email_configurado": provedor_email() is not None}
+    if not _tabela_existe(cur, "lembretes_cobranca"):
+        resultado["migracao_pendente"] = True
+        return resultado
+    cur.execute(
+        "select p.id, p.contrato_id, p.vencimento, p.valor, p.status, "
+        "c.proprietario_id, c.inquilino_id, i.nome as inquilino_nome, "
+        "i.email as inquilino_email, i.telefone as inquilino_telefone "
+        "from pagamentos p join contratos c on c.id = p.contrato_id "
+        "left join inquilinos i on i.id = c.inquilino_id "
+        "where p.status in ('pendente','atrasado') "
+        "and p.vencimento <= current_date + interval '3 days' "
+        "order by p.vencimento asc limit 200")
+    base_url = (os.environ.get("APP_BASE_URL") or "").strip().rstrip("/")
+    for row in cur.fetchall():
+        tipo = tipo_lembrete(row["vencimento"], row["status"], hoje=hoje)
+        if not tipo:
+            continue
+        link_area = (f"{base_url}/inquilino.html?contrato={row['contrato_id']}"
+                     if base_url else None)
+        mensagem = mensagem_lembrete(
+            tipo, row.get("inquilino_nome"), row["valor"],
+            row["vencimento"], link_area)
+        canal, status = decidir_canal(
+            row.get("inquilino_email"), row.get("inquilino_telefone"))
+        wa_url = link_whatsapp(row.get("inquilino_telefone"), mensagem)
+        detalhe = None
+        enviado_em_sql = "null"
+        if status == "tentar_email":
+            ok, detalhe = enviar_email(
+                row.get("inquilino_email"), row.get("inquilino_nome"),
+                rotulo_tipo(tipo) + " — Aluguel Seguro", mensagem)
+            if ok:
+                status = "enviado_email"
+                enviado_em_sql = "now()"
+            else:
+                status = "erro_email"
+                canal = "whatsapp" if wa_url else "email"
+        cur.execute(
+            "insert into lembretes_cobranca "
+            "(pagamento_id, contrato_id, proprietario_id, inquilino_id, "
+            " tipo, canal, status, mensagem, whatsapp_url, email_destino, "
+            f" detalhe, enviado_em) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,{enviado_em_sql}) "
+            "on conflict (pagamento_id, tipo) do nothing returning id",
+            (row["id"], row["contrato_id"], row.get("proprietario_id"),
+             row.get("inquilino_id"), tipo, canal, status, mensagem,
+             wa_url, row.get("inquilino_email"), detalhe))
+        if not cur.fetchone():
+            continue  # já gerado antes: não repete nem registra de novo
+        resultado["gerados"] += 1
+        chave_contador = ("enviados_email" if status == "enviado_email"
+                          else status)
+        resultado[chave_contador] = resultado.get(chave_contador, 0) + 1
+        if status == "enviado_email":
+            descricao = (f"{rotulo_tipo(tipo)}: e-mail enviado ao inquilino "
+                         f"({row.get('inquilino_email')}).")
+        elif status == "aguardando_whatsapp":
+            descricao = (f"{rotulo_tipo(tipo)} gerado e aguardando envio "
+                         "pelo WhatsApp (link pronto no painel; e-mail "
+                         "não configurado ou inquilino sem e-mail).")
+        elif status == "erro_email":
+            descricao = (f"{rotulo_tipo(tipo)}: e-mail falhou ({detalhe}); "
+                         "link de WhatsApp pronto no painel."
+                         if wa_url else
+                         f"{rotulo_tipo(tipo)}: e-mail falhou ({detalhe}) "
+                         "e não há telefone para WhatsApp.")
+        else:
+            descricao = (f"{rotulo_tipo(tipo)} gerado, mas o inquilino "
+                         "não tem e-mail nem telefone cadastrados.")
+        cur.execute(
+            "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
+            "values (%s, 'lembrete', %s, 'job')",
+            (row["contrato_id"], descricao))
+    return resultado
+
+
+@app.post("/api/jobs/atualizar-atrasos")
+@app.post("/api/jobs/lembretes")
+def job_atualizar_atrasos():
+    """Job diário: atraso + lembretes automáticos.
+
+    1) pendente vencido vira atrasado (+ evento na timeline);
+    2) gera lembretes 3 dias antes / no vencimento / em atraso:
+       e-mail de verdade só com Brevo/Resend configurado; sem
+       provedor, fila com link de WhatsApp pronto (sem fingir envio).
+    Protegido por CRON_TOKEN quando definido (header X-Cron-Token).
+    Agendamento sem custo novo: ver README (cron externo gratuito ou
+    GitHub Actions chamando este endpoint 1x/dia).
     """
     token = os.environ.get("CRON_TOKEN", "").strip()
     if token and request.headers.get("X-Cron-Token") != token:
@@ -1213,9 +1324,42 @@ def job_atualizar_atrasos():
                             f"Cobrança em atraso: R$ {float(row['valor']):.2f} vencimento {row['vencimento']}",
                         ),
                     )
+                lembretes = _processar_lembretes(cur)
             conn.commit()
-        logger.info("job atualizar-atrasos: %d cobrança(s) em atraso", len(vencidos))
-        return jsonify({"ok": True, "atualizados": len(vencidos)})
+        logger.info("job diario: %d atraso(s), %d lembrete(s)",
+                    len(vencidos), lembretes["gerados"])
+        return jsonify({"ok": True, "atualizados": len(vencidos),
+                        "lembretes": lembretes})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.get("/api/lembretes")
+def listar_lembretes():
+    """Fila de lembretes do proprietário (WhatsApp pronto / e-mail)."""
+    dono = _dono_id()
+    if _inquilino_sessao_id() and not dono and not _logado_admin():
+        return _sem_acesso()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                if not _tabela_existe(cur, "lembretes_cobranca"):
+                    return jsonify({"lembretes": [], "migracao_pendente": True,
+                                    "email_configurado": provedor_email() is not None})
+                if dono:
+                    cur.execute(
+                        "select l.*, i.nome as inquilino from lembretes_cobranca l "
+                        "left join inquilinos i on i.id = l.inquilino_id "
+                        "where l.proprietario_id=%s "
+                        "order by l.criado_em desc limit 50", (dono,))
+                else:
+                    cur.execute(
+                        "select l.*, i.nome as inquilino from lembretes_cobranca l "
+                        "left join inquilinos i on i.id = l.inquilino_id "
+                        "order by l.criado_em desc limit 50")
+                linhas = [_serializar_linha(r) for r in cur.fetchall()]
+        return jsonify({"lembretes": linhas, "migracao_pendente": False,
+                        "email_configurado": provedor_email() is not None})
     except Exception as exc:  # noqa: BLE001
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
@@ -2501,13 +2645,20 @@ def baixar_dossie_contrato(contrato_id):
                     (contrato_id,),
                 )
                 eventos = cur.fetchall()
+                aceites = []
+                if _tabela_existe(cur, "aceites_contrato"):
+                    cur.execute(
+                        "select papel, nome, cpf_mascarado, ip, hash_contrato, aceito_em "
+                        "from aceites_contrato where contrato_id=%s order by aceito_em",
+                        (contrato_id,))
+                    aceites = cur.fetchall()
                 analise = None
                 if _tabela_analise_existe(cur):
                     cur.execute(
                         "select * from analises_inquilino where contrato_id=%s",
                         (contrato_id,))
                     analise = cur.fetchone()
-        pdf = gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagamentos, eventos, analise=analise)
+        pdf = gerar_pdf_dossie(contrato, proprietario, imovel, inquilino, vistorias, pagamentos, eventos, analise=analise, aceites=aceites)
         return send_file(
             pdf,
             mimetype="application/pdf",
@@ -2632,8 +2783,31 @@ def dashboard():
                     args,
                 )
                 vencidos = cur.fetchall()
+                lembretes_pendentes = []
+                if _tabela_existe(cur, "lembretes_cobranca"):
+                    if dono:
+                        cur.execute(
+                            "select l.id, l.contrato_id, l.tipo, l.canal, l.status, "
+                            "l.mensagem, l.whatsapp_url, l.criado_em, i.nome as inquilino "
+                            "from lembretes_cobranca l "
+                            "left join inquilinos i on i.id = l.inquilino_id "
+                            "where l.proprietario_id=%s and l.status in "
+                            "('aguardando_whatsapp','erro_email','sem_contato') "
+                            "order by l.criado_em desc limit 20", (dono,))
+                    else:
+                        cur.execute(
+                            "select l.id, l.contrato_id, l.tipo, l.canal, l.status, "
+                            "l.mensagem, l.whatsapp_url, l.criado_em, i.nome as inquilino "
+                            "from lembretes_cobranca l "
+                            "left join inquilinos i on i.id = l.inquilino_id "
+                            "where l.status in "
+                            "('aguardando_whatsapp','erro_email','sem_contato') "
+                            "order by l.criado_em desc limit 20")
+                    lembretes_pendentes = [_serializar_linha(r) for r in cur.fetchall()]
         return jsonify(
             {
+                "lembretes_pendentes": lembretes_pendentes,
+                "email_lembretes_configurado": provedor_email() is not None,
                 "imoveis": imoveis,
                 "inquilinos": inquilinos,
                 "contratos_ativos": contratos_ativos,
@@ -2658,56 +2832,133 @@ def dashboard():
 
 
 
-@app.post("/api/contratos/<contrato_id>/reajuste")
-def aplicar_reajuste(contrato_id):
-    """Reajuste anual: calcula o novo valor pelo percentual informado.
+def _contrato_reajuste(cur, contrato_id, dono):
+    if _inquilino_sessao_id() and not dono and not _logado_admin():
+        return None, _sem_acesso()
+    cur.execute(
+        "select id, valor, proprietario_id, indice_reajuste from contratos where id=%s",
+        (contrato_id,))
+    contrato = cur.fetchone()
+    if not contrato:
+        return None, (jsonify({"erro": "Contrato não encontrado"}), 404)
+    if dono and str(contrato["proprietario_id"]) != str(dono):
+        return None, _sem_acesso()
+    return contrato, None
 
-    POST {"percentual": 4.5} -> devolve o novo valor estimado.
-    POST {"percentual": 4.5, "aplicar": true} -> atualiza o valor do
-    contrato e registra o evento na timeline.
+
+@app.get("/api/contratos/<contrato_id>/reajuste/indice")
+def previa_indice_reajuste(contrato_id):
+    """Prévia do reajuste pelo índice oficial (BCB SGS), SEM aplicar.
+
+    Devolve percentual acumulado de 12 meses, período, fonte e novo
+    valor estimado. Aplicar continua exigindo confirmação explícita
+    do proprietário no POST. Se a fonte falhar: 502 + fallback manual.
     """
     dono = _dono_id()
-    dados = request.get_json(silent=True) or {}
-    try:
-        percentual = float(dados.get("percentual"))
-    except (TypeError, ValueError):
-        return jsonify({"erro": "Informe o percentual do reajuste (ex.: 4.5)"}), 400
-    if percentual <= 0 or percentual > 100:
-        return jsonify({"erro": "Percentual precisa estar entre 0 e 100"}), 400
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "select id, valor, proprietario_id, indice_reajuste from contratos where id=%s",
-                    (contrato_id,),
-                )
-                contrato = cur.fetchone()
-                if not contrato:
-                    return jsonify({"erro": "Contrato não encontrado"}), 404
-                if dono and str(contrato["proprietario_id"]) != str(dono):
-                    return _sem_acesso()
+                contrato, erro = _contrato_reajuste(cur, contrato_id, dono)
+                if erro:
+                    return erro
+        indice = request.args.get("indice") or contrato.get("indice_reajuste") or "IPCA"
+        try:
+            dados_indice = buscar_indice(indice)
+        except ValueError as exc:
+            return jsonify({"erro": str(exc), "fallback_manual": True}), 400
+        except RuntimeError as exc:
+            return jsonify({"erro": str(exc), "fallback_manual": True}), 502
+        valor_atual = float(contrato["valor"])
+        percentual = dados_indice["percentual_acumulado"]
+        return jsonify({
+            "ok": True, "aplicado": False,
+            "valor_atual": valor_atual,
+            "novo_valor": round(valor_atual * (1 + percentual / 100), 2),
+            "percentual": percentual,
+            **dados_indice,
+            "aviso": ("Confira fonte e período. Nada foi aplicado: "
+                      "o reajuste só vale após sua confirmação."),
+        })
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/contratos/<contrato_id>/reajuste")
+def aplicar_reajuste(contrato_id):
+    """Reajuste anual, sempre com confirmação do proprietário.
+
+    POST {"percentual": 4.5} -> só estima (manual).
+    POST {"usar_indice": true} -> estima pelo índice oficial (BCB).
+    POST {..., "aplicar": true, "confirmado": true} -> aplica e
+    registra na timeline com índice/fonte/período quando houver.
+    Sem "confirmado": true, NUNCA aplica.
+    """
+    dono = _dono_id()
+    dados = request.get_json(silent=True) or {}
+    if dados.get("aplicar") and dados.get("confirmado") is not True:
+        return jsonify({"erro": "Confirme o reajuste para aplicar. "
+                                "Nada foi alterado."}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                contrato, erro = _contrato_reajuste(cur, contrato_id, dono)
+                if erro:
+                    return erro
+                dados_indice = None
+                if dados.get("percentual") in (None, "") and dados.get("usar_indice"):
+                    try:
+                        dados_indice = buscar_indice(
+                            dados.get("indice")
+                            or contrato.get("indice_reajuste") or "IPCA")
+                    except ValueError as exc:
+                        return jsonify({"erro": str(exc),
+                                        "fallback_manual": True}), 400
+                    except RuntimeError as exc:
+                        return jsonify({"erro": str(exc),
+                                        "fallback_manual": True}), 502
+                    percentual = dados_indice["percentual_acumulado"]
+                else:
+                    try:
+                        percentual = float(dados.get("percentual"))
+                    except (TypeError, ValueError):
+                        return jsonify({"erro": "Informe o percentual do reajuste "
+                                                "(ex.: 4.5) ou busque o índice oficial."}), 400
+                if percentual <= -100 or percentual > 100 or percentual == 0:
+                    return jsonify({"erro": "Percentual precisa ser diferente de zero "
+                                            "e estar entre -100 e 100"}), 400
                 valor_atual = float(contrato["valor"])
                 novo_valor = round(valor_atual * (1 + percentual / 100), 2)
                 if dados.get("aplicar"):
+                    descricao = (f"Reajuste aplicado: R$ {valor_atual:.2f} → "
+                                 f"R$ {novo_valor:.2f} ({percentual}%)")
+                    if dados_indice:
+                        descricao += (
+                            f" pelo {dados_indice['indice']} acumulado de "
+                            f"{dados_indice['periodo_inicio']} a "
+                            f"{dados_indice['periodo_fim']} "
+                            f"(fonte: {dados_indice['fonte']}, consultado em "
+                            f"{dados_indice['consultado_em']}), confirmado "
+                            "pelo proprietário")
+                    else:
+                        descricao += " (percentual manual, confirmado pelo proprietário)"
                     cur.execute(
                         "update contratos set valor=%s where id=%s",
-                        (novo_valor, contrato_id),
-                    )
+                        (novo_valor, contrato_id))
                     cur.execute(
                         "insert into eventos_timeline (contrato_id, tipo, descricao, ator) "
-                        "values (%s, 'reajuste', %s, 'app')",
-                        (
-                            contrato_id,
-                            f"Reajuste aplicado: R$ {valor_atual:.2f} → R$ {novo_valor:.2f} ({percentual}%)",
-                        ),
-                    )
+                        "values (%s, 'reajuste', %s, 'proprietario')",
+                        (contrato_id, descricao))
                     conn.commit()
-        return jsonify({
+        resposta = {
             "ok": True, "aplicado": bool(dados.get("aplicar")),
             "valor_atual": valor_atual, "novo_valor": novo_valor,
             "percentual": percentual,
-            "indice": contrato.get("indice_reajuste") or "IPCA",
-        })
+            "indice": (dados_indice or {}).get("indice")
+                      or contrato.get("indice_reajuste") or "IPCA",
+        }
+        if dados_indice:
+            resposta.update(dados_indice)
+        return jsonify(resposta)
     except Exception as exc:  # noqa: BLE001
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
@@ -2796,6 +3047,9 @@ def backup():
                            "pagamentos", "vistorias", "eventos_timeline"]
                 if _tabela_analise_existe(cur):
                     tabelas.append("analises_inquilino")
+                for extra in ("lembretes_cobranca", "aceites_contrato"):
+                    if _tabela_existe(cur, extra):
+                        tabelas.append(extra)
                 for tabela in tabelas:
                     if tabela == "proprietarios":
                         where, args = (" where id=%s", (dono,)) if dono else ("", ())
@@ -2813,7 +3067,8 @@ def backup():
                         where, args = (
                             " where contrato_id in (select id from contratos where proprietario_id=%s)",
                             (dono,)) if dono else ("", ())
-                    elif tabela == "analises_inquilino":
+                    elif tabela in ("analises_inquilino", "lembretes_cobranca",
+                                    "aceites_contrato"):
                         where, args = (" where proprietario_id=%s", (dono,)) if dono else ("", ())
                     else:  # eventos_timeline
                         where, args = (
@@ -2941,13 +3196,239 @@ def mudar_status_manutencao(manutencao_id):
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
+# --- Aceite no app (além do gov.br) e histórico do inquilino ---
+
+def _ip_requisicao():
+    encaminhado = request.headers.get("X-Forwarded-For", "")
+    if encaminhado:
+        return encaminhado.split(",")[0].strip()[:64] or None
+    return (request.remote_addr or "")[:64] or None
+
+
+def _contrato_com_partes(cur, contrato_id):
+    cur.execute("select * from contratos where id=%s", (contrato_id,))
+    contrato = cur.fetchone()
+    if not contrato:
+        return None, {}, {}
+    cur.execute("select * from proprietarios where id=%s",
+                (contrato["proprietario_id"],))
+    proprietario = cur.fetchone() or {}
+    cur.execute("select * from inquilinos where id=%s",
+                (contrato["inquilino_id"],))
+    inquilino = cur.fetchone() or {}
+    return contrato, proprietario, inquilino
+
+
+def _aceites_do_contrato(cur, contrato_id, hash_atual):
+    if not _tabela_existe(cur, "aceites_contrato"):
+        return None
+    cur.execute(
+        "select papel, nome, cpf_mascarado, ip, hash_contrato, aceito_em "
+        "from aceites_contrato where contrato_id=%s order by aceito_em",
+        (contrato_id,))
+    aceites = []
+    for linha in cur.fetchall():
+        item = _serializar_linha(linha)
+        item["vale_para_versao_atual"] = linha["hash_contrato"] == hash_atual
+        aceites.append(item)
+    return aceites
+
+
+@app.get("/api/contratos/<contrato_id>/aceite")
+def status_aceite(contrato_id):
+    """Status do aceite no app (proprietário dono/admin ou inquilino do contrato)."""
+    dono = _dono_id()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                contrato, _prop, _inq = _contrato_com_partes(cur, contrato_id)
+                if not contrato:
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                inq_sessao = _inquilino_sessao_id()
+                if dono and str(contrato["proprietario_id"]) != str(dono):
+                    return _sem_acesso()
+                if (inq_sessao and not dono and not _logado_admin()
+                        and str(contrato["inquilino_id"]) != str(inq_sessao)):
+                    return _sem_acesso()
+                hash_atual = hash_contrato(contrato)
+                aceites = _aceites_do_contrato(cur, contrato_id, hash_atual)
+        return jsonify({
+            "hash_contrato": hash_atual,
+            "texto_aceite": TEXTO_ACEITE,
+            "aceites": aceites or [],
+            "migracao_pendente": aceites is None,
+            "aviso": ("Aceite no app é registro interno complementar e "
+                      "não substitui a assinatura no gov.br."),
+        })
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+def _registrar_aceite(contrato_id, papel):
+    nome, erro_validacao = validar_aceite(request.get_json(silent=True) or {})
+    if erro_validacao:
+        return jsonify({"erro": erro_validacao}), 400
+    dono = _dono_id()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                contrato, proprietario, inquilino = _contrato_com_partes(
+                    cur, contrato_id)
+                if not contrato:
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                if papel == "proprietario":
+                    if _inquilino_sessao_id() and not dono and not _logado_admin():
+                        return _sem_acesso()
+                    if dono and str(contrato["proprietario_id"]) != str(dono):
+                        return _sem_acesso()
+                    parte = proprietario
+                else:
+                    inq_sessao = _inquilino_sessao_id()
+                    if (inq_sessao
+                            and str(contrato["inquilino_id"]) != str(inq_sessao)):
+                        return _sem_acesso()
+                    parte = inquilino
+                if not _tabela_existe(cur, "aceites_contrato"):
+                    return jsonify({"erro": "Falta a migração 008 no banco. Rode "
+                                            "migrations/008-lembretes-aceite.sql no "
+                                            "SQL Editor do Neon e tente de novo."}), 500
+                hash_atual = hash_contrato(contrato)
+                cpf_mascarado = mascarar_cpf(
+                    parte.get("cpf") or parte.get("cpf_cnpj"))
+                cur.execute(
+                    "insert into aceites_contrato "
+                    "(contrato_id, proprietario_id, inquilino_id, papel, nome, "
+                    " cpf_mascarado, ip, user_agent, hash_contrato, texto_aceite) "
+                    "values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                    "on conflict (contrato_id, papel, hash_contrato) do nothing "
+                    "returning id, aceito_em",
+                    (contrato_id, contrato["proprietario_id"],
+                     contrato["inquilino_id"], papel, nome, cpf_mascarado,
+                     _ip_requisicao(),
+                     (request.headers.get("User-Agent") or "")[:300] or None,
+                     hash_atual, TEXTO_ACEITE))
+                linha = cur.fetchone()
+                ja_existia = linha is None
+                if not ja_existia:
+                    rotulo = "proprietário" if papel == "proprietario" else "inquilino"
+                    cur.execute(
+                        "insert into eventos_timeline "
+                        "(contrato_id, tipo, descricao, ator) "
+                        "values (%s, 'aceite_app', %s, %s)",
+                        (contrato_id,
+                         f"Aceite no app registrado pelo {rotulo}: {nome} "
+                         f"(CPF {cpf_mascarado or 'não informado'}, "
+                         f"hash do contrato {hash_atual[:16]}...). "
+                         "Registro interno; não substitui o gov.br.",
+                         papel))
+            conn.commit()
+        return jsonify({
+            "ok": True, "papel": papel, "nome": nome,
+            "cpf_mascarado": cpf_mascarado, "hash_contrato": hash_atual,
+            "ja_registrado": ja_existia,
+            "aviso": ("Aceite registrado no app. Ele não substitui a "
+                      "assinatura no gov.br."),
+        }), (200 if ja_existia else 201)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/contratos/<contrato_id>/aceite/proprietario")
+def aceite_proprietario(contrato_id):
+    return _registrar_aceite(contrato_id, "proprietario")
+
+
+@app.post("/api/inquilino/<contrato_id>/aceite")
+def aceite_inquilino(contrato_id):
+    """Aceite do inquilino pelo link do contrato ou logado como ele."""
+    return _registrar_aceite(contrato_id, "inquilino")
+
+
+@app.get("/api/inquilinos/<inquilino_id>/historico")
+def historico_inquilino(inquilino_id):
+    """Histórico do inquilino — só proprietário dono (ou admin).
+
+    Pagamentos em dia/atrasados com dias de atraso, manutenção e
+    decisão da análise. Inquilino e outro proprietário: 403.
+    """
+    dono = _dono_id()
+    if _inquilino_sessao_id() and not dono and not _logado_admin():
+        return _sem_acesso()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "select id, nome, email, telefone, garantia_tipo "
+                    "from inquilinos where id=%s", (inquilino_id,))
+                inquilino = cur.fetchone()
+                if not inquilino:
+                    return jsonify({"erro": "Inquilino não encontrado"}), 404
+                if dono:
+                    cur.execute(
+                        "select id, valor, inicio, fim, status from contratos "
+                        "where inquilino_id=%s and proprietario_id=%s "
+                        "order by criado_em desc", (inquilino_id, dono))
+                else:
+                    cur.execute(
+                        "select id, valor, inicio, fim, status from contratos "
+                        "where inquilino_id=%s order by criado_em desc",
+                        (inquilino_id,))
+                contratos = cur.fetchall()
+                if dono and not contratos:
+                    return _sem_acesso()
+                ids = [str(c["id"]) for c in contratos]
+                pagamentos, manutencoes, analises = [], [], []
+                if ids:
+                    cur.execute(
+                        "select id, contrato_id, vencimento, valor, status, "
+                        "pago_em, comprovante_hash from pagamentos "
+                        "where contrato_id = any(%s::uuid[]) "
+                        "order by vencimento desc limit 200", (ids,))
+                    pagamentos = cur.fetchall()
+                    if _tabela_existe(cur, "manutencoes"):
+                        cur.execute(
+                            "select id, contrato_id, titulo, status, criado_em "
+                            "from manutencoes where contrato_id = any(%s::uuid[]) "
+                            "order by criado_em desc limit 50", (ids,))
+                        manutencoes = cur.fetchall()
+                    if _tabela_existe(cur, "analises_inquilino"):
+                        cur.execute(
+                            "select contrato_id, consulta_resultado, decisao, "
+                            "decisao_em, decisao_observacao, caucao_valor "
+                            "from analises_inquilino "
+                            "where contrato_id = any(%s::uuid[]) "
+                            "order by atualizado_em desc", (ids,))
+                        analises = cur.fetchall()
+        pagamentos_json = []
+        for p in pagamentos:
+            item = _serializar_linha(p)
+            item["valor"] = float(p["valor"] or 0)
+            item["dias_atraso"] = dias_atraso_pagamento(p)
+            item["em_dia"] = (p["status"] == "pago"
+                              and item["dias_atraso"] == 0)
+            pagamentos_json.append(item)
+        return jsonify({
+            "inquilino": _serializar_linha(inquilino),
+            "contratos": [_serializar_linha(c) for c in contratos],
+            "resumo": resumo_pagamentos(pagamentos),
+            "pagamentos": pagamentos_json,
+            "manutencao_resumo": resumo_manutencoes(manutencoes),
+            "manutencoes": [_serializar_linha(m) for m in manutencoes],
+            "analises": [_serializar_linha(a) for a in analises],
+            "aviso": ("Histórico interno do proprietário, só com o que "
+                      "está registrado no app."),
+        })
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
 _PAGINAS = {
     "dashboard.html", "cadastro-proprietario.html", "cadastro-imovel.html",
     "cadastro-inquilino.html", "cadastro-contrato.html", "contratos.html",
     "pagamentos.html", "vistoria.html", "login.html", "inquilino.html",
     "cadastro.html", "novo-aluguel.html", "login-inquilino.html", "area-inquilino.html",
     "index.html", "termos.html", "privacidade.html", "assinatura.html",
-    "analise-inquilino.html",
+    "analise-inquilino.html", "historico-inquilino.html",
 }
 
 

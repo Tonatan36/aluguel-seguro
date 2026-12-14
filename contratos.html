@@ -31,7 +31,7 @@
 <link rel="stylesheet" href="/estilos.css">
 </head>
 <body>
-<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu" aria-label="Menu principal"><a href="/">Painel</a><a class="menu-destaque" href="/novo-aluguel.html">+ Novo aluguel</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><details class="menu-mais"><summary>Mais &#9662;</summary><div class="menu-mais-lista"><a href="/cadastro-imovel.html">Cadastrar imóvel</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/analise-inquilino.html">Análise do inquilino</a><a href="/cadastro-contrato.html">Novo contrato</a><a href="/cadastro-proprietario.html">Meus dados</a><a href="/vistoria.html">Vistoria com fotos</a><a href="/assinatura.html">Minha assinatura</a></div></details></nav></header>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu" aria-label="Menu principal"><a href="/">Painel</a><a class="menu-destaque" href="/novo-aluguel.html">+ Novo aluguel</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><details class="menu-mais"><summary>Mais &#9662;</summary><div class="menu-mais-lista"><a href="/cadastro-imovel.html">Cadastrar imóvel</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/analise-inquilino.html">Análise do inquilino</a><a href="/historico-inquilino.html">Histórico do inquilino</a><a href="/cadastro-contrato.html">Novo contrato</a><a href="/cadastro-proprietario.html">Meus dados</a><a href="/vistoria.html">Vistoria com fotos</a><a href="/assinatura.html">Minha assinatura</a></div></details></nav></header>
 <main><h1>Contratos</h1><p>Contratos de locação, PDF e assinatura no gov.br</p>
 <main>
 <p class="aviso">O PDF é o rascunho para assinatura no gov.br. Depois de assinado, guarde o PDF assinado e o código de validação do gov.br no contrato.</p>
@@ -55,12 +55,19 @@
         '<a class="btn secundario" href="/inquilino.html?contrato=' + c.id + '" target="_blank" rel="noopener">Área do inquilino</a>' +
         '<button class="btn secundario copiar-link" data-id="' + c.id + '">Copiar link do inquilino</button>' +
         '<a class="btn secundario" href="/analise-inquilino.html?contrato=' + c.id + '">Análise do inquilino</a>' +
+        '<a class="btn secundario" href="/historico-inquilino.html?inquilino=' + c.inquilino_id + '">Histórico do inquilino</a>' +
         '<a class="btn secundario" href="' + API + '/api/contratos/' + c.id + '/dossie.pdf">Baixar dossiê</a></div>' +
         '<div class="govbr"><strong>Login do inquilino</strong>' +
         '<label>E-mail do inquilino</label><input type="text" data-inq="' + c.inquilino_id + '" class="inq-email" placeholder="email@doinquilino.com">' +
         '<label>Senha inicial (passe para o inquilino)</label><input type="text" data-inq="' + c.inquilino_id + '" class="inq-senha" placeholder="6 ou mais caracteres">' +
         '<div class="acoes"><button class="btn secundario acesso" data-inq="' + c.inquilino_id + '">Criar/redefinir login do inquilino</button></div>' +
         '<p>Ele entra em /login-inquilino.html e vê só os pagamentos dele.</p></div>' +
+        '<div class="govbr"><strong>Aceite no app (além do gov.br)</strong>' +
+        '<p>Registro interno complementar, com nome, data/hora, IP e hash do contrato. Não substitui a assinatura no gov.br.</p>' +
+        '<label>Seu nome completo (proprietário)</label><input type="text" data-id="' + c.id + '" class="aceite-nome" placeholder="Nome completo">' +
+        '<label><input type="checkbox" data-id="' + c.id + '" class="aceite-check"> Li o contrato e aceito as condições registradas no Aluguel Seguro.</label>' +
+        '<div class="acoes"><button class="btn secundario aceite-prop" data-id="' + c.id + '">Registrar meu aceite</button></div>' +
+        '<p class="aceite-status" data-id="' + c.id + '"></p></div>' +
         '<div class="govbr"><strong>Assinatura no gov.br</strong>' +
         '<label>PDF assinado</label><input type="file" accept=".pdf" data-id="' + c.id + '" class="pdf">' +
         '<label>Código de validação gov.br</label><input type="text" data-id="' + c.id + '" class="cod" placeholder="código de validação">' +
@@ -82,6 +89,20 @@
         var link = location.origin + '/inquilino.html?contrato=' + b.dataset.id;
         if (navigator.clipboard) { navigator.clipboard.writeText(link).then(function () { alert('Link copiado: ' + link); }); }
         else { prompt('Copie o link da área do inquilino:', link); }
+      });
+    });
+    el.querySelectorAll('button.aceite-prop').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var nome = el.querySelector('input.aceite-nome[data-id="' + b.dataset.id + '"]');
+        var check = el.querySelector('input.aceite-check[data-id="' + b.dataset.id + '"]');
+        var status = el.querySelector('p.aceite-status[data-id="' + b.dataset.id + '"]');
+        if (nome.value.trim().length < 3 || !check.checked) { status.textContent = 'Digite seu nome completo e marque o aceite.'; return; }
+        fetch(API + '/api/contratos/' + b.dataset.id + '/aceite/proprietario', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nome: nome.value.trim(), aceito: true })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+          status.textContent = j.ok ? 'Aceite registrado no app. Ele não substitui a assinatura no gov.br.' : 'Erro: ' + (j.erro || '');
+        });
       });
     });
     el.querySelectorAll('button.enviar').forEach(function (b) {

@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#16324f">
 </head>
 <body>
-<header class="topo"><div class="marca"><img src="/favicon.svg" alt="Aluguel Seguro">Aluguel <span>Seguro</span><a class="sair" href="#" onclick="fetch('/api/logout',{method:'POST'}).then(function(){location.href='/login.html';});return false;">Sair</a></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu" aria-label="Menu principal"><a href="/">Painel</a><a class="menu-destaque" href="/novo-aluguel.html">+ Novo aluguel</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><details class="menu-mais"><summary>Mais &#9662;</summary><div class="menu-mais-lista"><a href="/cadastro-imovel.html">Cadastrar imóvel</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/analise-inquilino.html">Análise do inquilino</a><a href="/cadastro-contrato.html">Novo contrato</a><a href="/cadastro-proprietario.html">Meus dados</a><a href="/vistoria.html">Vistoria com fotos</a><a href="/assinatura.html">Minha assinatura</a></div></details></nav></header>
+<header class="topo"><div class="marca"><img src="/favicon.svg" alt="Aluguel Seguro">Aluguel <span>Seguro</span><a class="sair" href="#" onclick="fetch('/api/logout',{method:'POST'}).then(function(){location.href='/login.html';});return false;">Sair</a></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu" aria-label="Menu principal"><a href="/">Painel</a><a class="menu-destaque" href="/novo-aluguel.html">+ Novo aluguel</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><details class="menu-mais"><summary>Mais &#9662;</summary><div class="menu-mais-lista"><a href="/cadastro-imovel.html">Cadastrar imóvel</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/analise-inquilino.html">Análise do inquilino</a><a href="/historico-inquilino.html">Histórico do inquilino</a><a href="/cadastro-contrato.html">Novo contrato</a><a href="/cadastro-proprietario.html">Meus dados</a><a href="/vistoria.html">Vistoria com fotos</a><a href="/assinatura.html">Minha assinatura</a></div></details></nav></header>
 
 <main><h1>Como está seu aluguel</h1>
 <p class="aviso" id="aviso">Painel do mês: veja o que entrou, o que está atrasado e o que vence em breve.</p>
@@ -31,6 +31,10 @@
 
 <section class="secao"><h2>Precisa da sua atenção</h2>
 <ul id="alertas"><li>Carregando...</li></ul>
+
+</section><section class="secao"><h2>Lembretes automáticos</h2>
+<p id="lembretes-aviso">O job diário gera lembrete 3 dias antes, no vencimento e em atraso. Com e-mail configurado, envia de verdade; sem e-mail, o link de WhatsApp fica pronto aqui para você tocar e enviar.</p>
+<ul id="lembretes"><li>Carregando...</li></ul>
 
 </section><section class="secao"><h2>Próximos vencimentos</h2>
 <ul id="vencimentos"><li>Carregando...</li></ul>
@@ -88,6 +92,17 @@
     (alertas.contratos_vencendo || []).forEach(function (x) { itens.push('<li>📄 Contrato termina em ' + x.fim + ' <a class="btn-acao secundario" href="/contratos.html">Ver contrato</a></li>'); });
     (alertas.reajustes_proximos || []).forEach(function (x) { itens.push('<li>📈 Reajuste anual próximo: contrato de ' + x.inicio + ', valor atual ' + br(x.valor_atual) + ' — aplique abaixo em Reajuste anual.</li>'); });
     al.innerHTML = itens.length ? itens.join('') : '<li>Nada pendente. Está tudo em dia. 🎉</li>';
+    var lem = document.getElementById('lembretes');
+    var pendentes = d.lembretes_pendentes || [];
+    if (!d.email_lembretes_configurado) {
+      document.getElementById('lembretes-aviso').textContent = 'E-mail de lembrete ainda não configurado: nada é enviado sozinho por e-mail. Os links de WhatsApp abaixo ficam prontos para você tocar e enviar.';
+    }
+    lem.innerHTML = pendentes.length ? pendentes.map(function (l) {
+      var rotulo = { '3_dias_antes': '3 dias antes', 'vencimento': 'no vencimento', 'atraso': 'atraso' }[l.tipo] || l.tipo;
+      var status = { 'aguardando_whatsapp': 'aguardando você enviar no WhatsApp', 'erro_email': 'e-mail falhou', 'sem_contato': 'inquilino sem e-mail/telefone' }[l.status] || l.status;
+      var botao = l.whatsapp_url ? ' <a class="btn-acao" href="' + esc(l.whatsapp_url) + '" target="_blank" rel="noopener">Enviar no WhatsApp</a>' : '';
+      return '<li>🔔 ' + esc(rotulo) + ' · ' + esc(l.inquilino || '') + ' · ' + esc(status) + botao + '</li>';
+    }).join('') : '<li>Nenhum lembrete aguardando envio.</li>';
     var v = document.getElementById('vencimentos');
     v.innerHTML = d.proximos_vencimentos.length
       ? d.proximos_vencimentos.map(function (p) { return '<li>' + br(p.valor) + ' · venc. ' + p.vencimento + ' · ' + esc(p.inquilino || '') + waLink(p, 'Olá! Lembrete do vencimento do aluguel:') + '</li>'; }).join('')
@@ -101,9 +116,11 @@
     r.innerHTML = reaj.length
       ? reaj.map(function (x) {
           return '<li>Contrato iniciado em ' + x.inicio + ' — valor atual ' + br(x.valor_atual) + ' (' + (x.indice_reajuste || 'IPCA') + '). ' +
-            'Percentual: <input type="number" min="0" step="0.1" placeholder="Ex.: 4.5" data-id="' + x.id + '" class="pct" style="width:6rem"> % ' +
+            'Percentual: <input type="number" step="0.0001" placeholder="Ex.: 4.5" data-id="' + x.id + '" class="pct" style="width:7rem"> % ' +
+            '<button type="button" class="buscar-indice" data-id="' + x.id + '">Buscar índice oficial</button> ' +
             '<button type="button" class="aplicar-reajuste" data-id="' + x.id + '">Aplicar reajuste</button> ' +
-            '<span class="novo-valor" data-id="' + x.id + '"></span></li>';
+            '<span class="novo-valor" data-id="' + x.id + '"></span>' +
+            '<br><span class="fonte-indice" data-id="' + x.id + '">Busque o índice oficial (Banco Central) ou digite o percentual manualmente. Nada é aplicado sem você confirmar.</span></li>';
         }).join('')
       : '<li>Nenhum contrato perto do reajuste.</li>';
     r.querySelectorAll('input.pct').forEach(function (inp) {
@@ -111,17 +128,35 @@
         var x = reaj.find(function (a) { return a.id === inp.dataset.id; });
         var out = r.querySelector('span.novo-valor[data-id="' + inp.dataset.id + '"]');
         var pct = parseFloat(inp.value);
-        out.textContent = (x && pct > 0) ? ' Novo valor estimado: ' + br(x.valor_atual * (1 + pct / 100)) : '';
+        out.textContent = (x && pct) ? ' Novo valor estimado: ' + br(x.valor_atual * (1 + pct / 100)) : '';
+      });
+    });
+    r.querySelectorAll('button.buscar-indice').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var inp = r.querySelector('input.pct[data-id="' + b.dataset.id + '"]');
+        var fonte = r.querySelector('span.fonte-indice[data-id="' + b.dataset.id + '"]');
+        fonte.textContent = 'Buscando na fonte oficial...';
+        fetch(API + '/api/contratos/' + b.dataset.id + '/reajuste/indice')
+          .then(function (res) { return res.json().then(function (j) { return { ok: res.ok, j: j }; }); })
+          .then(function (res) {
+            if (!res.ok) { fonte.textContent = (res.j.erro || 'Não consegui buscar o índice.') + ' Digite o percentual manualmente.'; return; }
+            inp.value = res.j.percentual;
+            inp.dispatchEvent(new Event('input'));
+            fonte.textContent = res.j.indice + ' acumulado de ' + res.j.periodo_inicio + ' a ' + res.j.periodo_fim +
+              ': ' + res.j.percentual + '%. Fonte: ' + res.j.fonte + ' (consultado em ' + res.j.consultado_em + '). Confira e só então aplique.';
+          })
+          .catch(function () { fonte.textContent = 'Não consegui buscar o índice agora. Digite o percentual manualmente.'; });
       });
     });
     r.querySelectorAll('button.aplicar-reajuste').forEach(function (b) {
       b.addEventListener('click', function () {
         var inp = r.querySelector('input.pct[data-id="' + b.dataset.id + '"]');
         var pct = parseFloat(inp.value);
-        if (!(pct > 0)) { alert('Digite o percentual do reajuste (ex.: 4.5).'); return; }
+        if (!pct) { alert('Busque o índice oficial ou digite o percentual do reajuste (ex.: 4.5).'); return; }
+        if (!confirm('Aplicar reajuste de ' + pct + '% neste contrato? O valor muda a partir de agora.')) return;
         fetch(API + '/api/contratos/' + b.dataset.id + '/reajuste', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ percentual: pct, aplicar: true })
+          body: JSON.stringify({ percentual: pct, aplicar: true, confirmado: true })
         }).then(function (res) { return res.json(); }).then(function (j) {
           alert(j.ok ? 'Reajuste aplicado: ' + br(j.valor_atual) + ' → ' + br(j.novo_valor) + ' (' + j.percentual + '%).' : 'Erro: ' + (j.erro || ''));
           if (j.ok) location.reload();
