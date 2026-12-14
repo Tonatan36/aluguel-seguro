@@ -350,6 +350,10 @@ def login():
     # Login legado: senha única APP_PASSWORD (admin, vê tudo).
     senha_app = os.environ.get("APP_PASSWORD", "").strip()
     if not senha_app:
+        # Modo local aberto: marca a sessão para a raiz abrir o painel.
+        session.pop("inquilino_logado", None); session.pop("inquilino_id", None)
+        session["logado"] = True
+        session.pop("proprietario_id", None)
         return jsonify({"ok": True, "aviso": "Sem APP_PASSWORD no .env — login desativado"}), 200
     if senha == senha_app:
         session.pop("inquilino_logado", None); session.pop("inquilino_id", None)
@@ -2255,12 +2259,20 @@ _PAGINAS = {
     "cadastro-inquilino.html", "cadastro-contrato.html", "contratos.html",
     "pagamentos.html", "vistoria.html", "login.html", "inquilino.html",
     "cadastro.html", "novo-aluguel.html", "login-inquilino.html", "area-inquilino.html",
+    "index.html", "termos.html", "privacidade.html",
 }
 
 
 @app.get("/")
 def index():
-    return send_from_directory(str(ROOT), "dashboard.html")
+    """Raiz: sem login, página inicial de vendas; logado, painel do papel."""
+    from flask import session
+
+    if session.get("logado") is True:
+        return send_from_directory(str(ROOT), "dashboard.html")
+    if session.get("inquilino_logado") is True:
+        return send_from_directory(str(ROOT), "area-inquilino.html")
+    return send_from_directory(str(ROOT), "index.html")
 
 
 @app.get("/estilos.css")

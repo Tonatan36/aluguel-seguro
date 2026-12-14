@@ -71,3 +71,41 @@ footer.rodape { text-align: center; color: var(--cinza); font-size: .85rem; padd
   main, .container { margin: 1rem auto !important; }
   h1 { font-size: 1.25rem; }
 }
+
+/* Página inicial de vendas (landing) */
+.landing-topo { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.landing-topo .marca { margin: 0; }
+.landing-nav { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.landing-nav a { color: #fff; font-weight: 600; font-size: .92rem; }
+.landing-nav a.btn { color: var(--azul) !important; padding: .45rem .9rem; }
+main.landing { max-width: 1020px; }
+.hero { text-align: center; padding: 3rem 1rem 2.2rem; }
+.hero-selo { display: inline-block; background: var(--verde-claro); color: var(--verde); border-radius: 999px; padding: .25rem .8rem; font-size: .85rem; font-weight: 700; margin: 0 0 1rem; }
+.hero h1 { font-size: 2.4rem; line-height: 1.15; max-width: 720px; margin: 0 auto 1rem; }
+.hero-texto { font-size: 1.12rem; color: #334155; max-width: 640px; margin: 0 auto 1.6rem; }
+.hero-botoes { display: flex; gap: .7rem; justify-content: center; flex-wrap: wrap; margin: 0 0 .8rem; }
+.hero-nota { color: var(--cinza); font-size: .9rem; margin: 0; }
+.btn-verde, a.btn-verde { background: var(--verde) !important; border-color: var(--verde) !important; color: #fff !important; }
+.btn-verde:hover, a.btn-verde:hover { background: #166534 !important; }
+.landing-secao { margin-top: 2.6rem; }
+.landing-secao > h2 { text-align: center; font-size: 1.6rem; margin-bottom: 1.2rem; }
+.beneficios .card h3 { font-size: 1.02rem; margin-bottom: .45rem; }
+.beneficios .card p { margin: 0; color: #334155; }
+.passos { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; padding: 0; margin: 0; }
+.passos li { background: #fff; border: 1px solid var(--borda); border-radius: 14px; padding: 1.2rem 1.3rem; box-shadow: 0 2px 12px rgba(22, 50, 79, .08); }
+.passos b { color: var(--azul); }
+.passos p { margin: .45rem 0 0; color: #334155; }
+.planos-nota { text-align: center; color: var(--cinza); margin: -.4rem auto 1.2rem; max-width: 560px; }
+.plano .por-mes { font-size: .95rem; color: var(--cinza); font-weight: 600; }
+.plano ul { padding-left: 1.15rem; margin: .8rem 0 1.1rem; color: #334155; }
+.plano li { margin: .3rem 0; }
+.cta-final { text-align: center; background: linear-gradient(90deg, var(--azul-escuro), var(--azul-claro)); border-radius: 18px; padding: 2.4rem 1.2rem; margin-bottom: 1rem; }
+.cta-final h2 { color: #fff; margin-bottom: 1.2rem; }
+.landing-rodape a { color: var(--azul-claro); }
+@media (max-width: 640px) {
+  .hero { padding: 2rem .2rem 1.4rem; }
+  .hero h1 { font-size: 1.75rem; }
+  .hero-botoes .btn { width: 100%; text-align: center; }
+  .landing-nav { gap: .7rem; }
+  .landing-nav a[href^="#"] { display: none; }
+}

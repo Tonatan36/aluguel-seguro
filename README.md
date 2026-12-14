@@ -97,3 +97,10 @@ Hoje os lembretes são manuais: na tela de Pagamentos, cada cobrança pendente t
 - Contratos: botões Área do inquilino, Copiar link do inquilino e Baixar dossiê em cada contrato.
 - Rate limit em memória por IP: login proprietário/inquilino 20 tentativas/15 min, cadastro e recuperar-senha 10/15 min (429 ao estourar). Conta por processo — com várias instâncias, cada uma conta separado.
 - Sem migração nova neste lote.
+
+## Página inicial de vendas (landing)
+
+- Raiz `/` sem login: `index.html` — promessa, benefícios (contrato gov.br, Pix direto sem taxa, vistoria com fotos, login do inquilino, alertas, dossiê), como funciona em 3 passos, planos (Grátis 1 imóvel, R$ 49/mês até 5, R$ 99/mês até 20, com aviso de fase de teste e cobrança ainda não ativada) e botões Criar conta grátis / Entrar (proprietário e inquilino).
+- Raiz `/` com sessão de proprietário: painel (`dashboard.html`); com sessão de inquilino: área dele (`area-inquilino.html`). Login/cadastro/área por link não mudam.
+- `termos.html` e `privacidade.html`: textos simples e honestos de MVP, linkados no rodapé da landing. Sem promessa jurídica; revisar antes de vender para desconhecidos.
+- Sem migração SQL neste lote.
