@@ -9,8 +9,8 @@ Desenho aprovado em 07/12/2026; kickoff do MVP em 08/12/2026.
 - Frontend/backend simples: HTML/CSS/JS (sem servidor pesado local)
 - Banco: Neon (Postgres grátis) — projeto separado do Supabase do CRM Aço Forte e do Casal Finanças
 - Cobrança (principal no MVP): Pix direto para o proprietário — backend gera o BR Code / Pix Copia e Cola com a chave Pix do proprietário, sem gateway e sem taxa; o dinheiro cai direto na conta dele. Confirmação manual pelo proprietário após o comprovante (hash SHA-256 guardado, evento `pagamento_confirmado` na timeline).
-- Cobrança (opcional): Asaas em sandbox, só quando `ASAAS_API_KEY` está no `.env` e o proprietário não tem chave Pix — Pix/boleto R$ 2,15; cartão à vista R$ 0,49 + 2,99%; sem mensalidade (05/12/2026, reconferir no checkout). Split 95/5 via `walletId` só com `ASAAS_WALLET_ID`.
-- Monetização: mensalidade fixa do proprietário (ex.: R$ 29,90 ou R$ 39,90/mês), não % sobre o aluguel — o dinheiro não passa pela plataforma.
+- Cobrança do aluguel (opcional): Asaas em sandbox, só quando `ASAAS_API_KEY` está no `.env` e o proprietário não tem chave Pix — Pix/boleto R$ 2,15; cartão à vista R$ 0,49 + 2,99%; sem mensalidade (05/12/2026, reconferir no checkout). Split 95/5 via `walletId` só com `ASAAS_WALLET_ID`.
+- Monetização: mensalidade fixa do proprietário por Pix direto (Grátis 1 imóvel, Essencial R$ 49/mês até 5, Profissional R$ 99/mês até 20; 30 dias de teste), não % sobre o aluguel — ver seção Assinatura abaixo.
 - Assinatura: PDF gerado pelo app, assinatura no gov.br, PDF assinado guardado com código de validação
 
 ## Arquivos
@@ -100,7 +100,35 @@ Hoje os lembretes são manuais: na tela de Pagamentos, cada cobrança pendente t
 
 ## Página inicial de vendas (landing)
 
-- Raiz `/` sem login: `index.html` — promessa, benefícios (contrato gov.br, Pix direto sem taxa, vistoria com fotos, login do inquilino, alertas, dossiê), como funciona em 3 passos, planos (Grátis 1 imóvel, R$ 49/mês até 5, R$ 99/mês até 20, com aviso de fase de teste e cobrança ainda não ativada) e botões Criar conta grátis / Entrar (proprietário e inquilino).
+- Raiz `/` sem login: `index.html` — promessa, benefícios (contrato gov.br, Pix direto sem taxa, vistoria com fotos, login do inquilino, alertas, dossiê), como funciona em 3 passos, planos (Grátis 1 imóvel, R$ 49/mês até 5, R$ 99/mês até 20, 30 dias de teste grátis e mensalidade por Pix direto após confirmação) e botões Criar conta grátis / Entrar (proprietário e inquilino).
 - Raiz `/` com sessão de proprietário: painel (`dashboard.html`); com sessão de inquilino: área dele (`area-inquilino.html`). Login/cadastro/área por link não mudam.
 - `termos.html` e `privacidade.html`: textos simples e honestos de MVP, linkados no rodapé da landing. Sem promessa jurídica; revisar antes de vender para desconhecidos.
 - Sem migração SQL neste lote.
+
+## Assinatura / mensalidade do proprietário (Pix direto, sem gateway)
+
+Desenho aprovado em 14/12/2026, começando em modo de teste:
+
+- Planos: **Grátis** R$ 0 (1 imóvel), **Essencial** R$ 49/mês (até 5 imóveis), **Profissional** R$ 99/mês (até 20 imóveis).
+- Quem chega ganha **30 dias de teste no Essencial**. Vencido o teste sem assinar, volta ao Grátis sozinho — nada é apagado, só não cadastra imóvel acima do limite.
+- Cobrança por **Pix direto para o Ewerton, sem Asaas e sem gateway**: em Minha assinatura (`assinatura.html`), o proprietário escolhe o plano, paga pelo QR Code ou Pix Copia e Cola (BR Code gerado no backend) e envia o comprovante (PDF/imagem, hash SHA-256 guardado).
+- O admin (login `APP_PASSWORD`) vê as pendências na mesma tela e clica **Confirmar recebimento** (`POST /api/admin/assinaturas/<id>/confirmar`): o plano ativa por **30 dias** (renovação antecipada soma ao vencimento futuro). **Recusar** limpa a pendência para gerar um Pix novo.
+- **Bloqueio leve** na inadimplência: o proprietário entra e vê tudo, o Pix do inquilino continua funcionando, mas cadastrar imóvel ou contrato novo fica pausado até regularizar. Limite do plano também barra imóvel novo com mensagem de upgrade.
+- Migração: `migrations/006-assinatura.sql` (idempotente) — rodar 1 vez no SQL Editor do Neon. Contas existentes ganham 30 dias de teste a partir da migração; cadastros novos já nascem em teste pelos defaults. **Sem a migração, nada bloqueia** (o app não trava).
+
+### Ativar a cobrança (passo único do Ewerton)
+
+Configure **só no ambiente do servidor** (variáveis do Render, ou `.env` local) — nunca no código nem no chat:
+
+- `ASSINATURA_CHAVE_PIX` — chave Pix que recebe a mensalidade
+- `ASSINATURA_NOME` — nome do recebedor (como aparece no Pix)
+- `ASSINATURA_CIDADE` — cidade do recebedor
+
+Sem as três variáveis, Minha assinatura mostra **“a cobrança ainda não foi ativada”**, nenhum Pix é gerado e o teste grátis continua valendo.
+
+### O que falta para produção (depois do teste)
+
+1. Rodar a migração 006 no Neon e configurar as três variáveis acima no Render.
+2. Testar com um proprietário conhecido: assinar, pagar o Pix, enviar comprovante, confirmar no admin e conferir o limite/bloqueio leve.
+3. Definir a rotina de conferência: olhar as pendências em Minha assinatura (admin) e confirmar só com o dinheiro na conta, conferindo valor e txid.
+4. Só depois pensar em gateway/recorrência automática (ex.: Asaas em produção, com conta, chave e webhook próprios) — hoje a confirmação é manual, de propósito.

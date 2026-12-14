@@ -15,7 +15,7 @@ def test_raiz_sem_login_mostra_landing():
     # Benefícios e planos do desenho aprovado.
     for trecho in ("gov.br", "Pix direto, sem taxa", "Vistoria com fotos",
                    "Login do inquilino", "Alertas de vencimento", "Dossiê completo",
-                   "R$ 49", "R$ 99", "fase de teste"):
+                   "R$ 49", "R$ 99", "30 dias de teste grátis", "Pix direto"):
         assert trecho in html
     # Sem menções internas na página pública.
     for interno in ("Neon", "Render", ".env", "backend"):

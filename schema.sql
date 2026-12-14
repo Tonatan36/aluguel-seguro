@@ -18,6 +18,16 @@ create table if not exists proprietarios (
   cidade text, -- cidade do recebedor, usada no BR Code do Pix
   asaas_wallet_id text, -- opcional, só se usar Asaas com split
   senha_hash text, -- hash da senha do cadastro (nunca em texto puro)
+  plano text default 'essencial', -- gratis | essencial | profissional
+  assinatura_status text default 'teste', -- teste | ativo | inadimplente
+  teste_ate date default (current_date + 30), -- 30 dias de teste no Essencial
+  proximo_vencimento date,
+  plano_pendente text, -- plano aguardando confirmação do Pix da mensalidade
+  assinatura_txid text,
+  assinatura_comprovante_hash text,
+  assinatura_comprovante_nome text,
+  assinatura_comprovante_em timestamptz,
+  assinatura_confirmada_em timestamptz,
   criado_em timestamptz not null default now()
 );
 

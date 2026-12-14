@@ -3,6 +3,8 @@
 Chave de teste fica só no .env local (ASAAS_API_KEY), nunca no
 frontend nem no chat. Sem chave, o backend volta ao modo manual.
 Split 95/5 só é enviado quando ASAAS_WALLET_ID está no .env.
+A mensalidade do proprietário não usa Asaas: é Pix direto com
+confirmação manual do admin (ver assinatura.py / Minha assinatura).
 """
 import os
 

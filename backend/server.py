@@ -26,7 +26,15 @@ from werkzeug.utils import secure_filename
 
 import qrcode
 
-from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca  # noqa: F401 - Asaas é opcional
+from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca  # noqa: F401 - Asaas é opcional (aluguel)
+from assinatura import (
+    PLANOS,
+    estado_assinatura,
+    gerar_txid_assinatura,
+    pode_cadastrar_contrato,
+    pode_cadastrar_imovel,
+    proximo_vencimento_apos_pagamento,
+)
 from dossie import gerar_pdf_dossie
 from pdf_contrato import gerar_pdf_contrato
 from pix import gerar_copia_e_cola, gerar_txid
@@ -434,6 +442,382 @@ def admin_redefinir_senha_proprietario(proprietario_id):
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
+
+# --- Assinatura / mensalidade do proprietário: Pix direto, sem gateway ---
+# O proprietário paga a mensalidade por Pix direto (QR + Copia e Cola)
+# para a chave configurada no ambiente (ASSINATURA_CHAVE_PIX /
+# ASSINATURA_NOME / ASSINATURA_CIDADE — valores só no servidor, nunca no
+# código nem no chat), envia o comprovante e o admin (Ewerton) confirma
+# manualmente, ativando 30 dias. Sem as variáveis, a tela mostra que a
+# cobrança ainda não foi ativada e nenhuma cobrança é fingida.
+# Sem a migração 006, nada bloqueia: estado padrão é teste.
+
+def _colunas_assinatura_existem(cur):
+    cur.execute(
+        "select 1 from information_schema.columns "
+        "where table_name='proprietarios' and column_name='plano'"
+    )
+    return cur.fetchone() is not None
+
+
+def _linha_assinatura(cur, proprietario_id):
+    """Linha de assinatura do proprietário, ou None sem migração 006."""
+    if not proprietario_id or not _colunas_assinatura_existem(cur):
+        return None
+    cur.execute(
+        "select id, nome, email, telefone, cpf_cnpj, plano, assinatura_status, "
+        "teste_ate, proximo_vencimento, plano_pendente, assinatura_txid, "
+        "assinatura_comprovante_hash, assinatura_comprovante_nome, "
+        "assinatura_comprovante_em, assinatura_confirmada_em "
+        "from proprietarios where id=%s",
+        (proprietario_id,),
+    )
+    return cur.fetchone()
+
+
+def _contar_imoveis(cur, proprietario_id):
+    cur.execute("select count(*) as total from imoveis where proprietario_id=%s",
+                (proprietario_id,))
+    row = cur.fetchone()
+    return int(row["total"] if isinstance(row, dict) else row[0])
+
+
+def _bloqueio_cadastro(cur, proprietario_id, tipo):
+    """Resposta 403 de bloqueio leve/limite, ou None se pode cadastrar.
+
+    Sem migração 006 ou sem proprietário, não bloqueia (app não trava).
+    Leitura e Pix do inquilino nunca passam por aqui.
+    """
+    try:
+        linha = _linha_assinatura(cur, proprietario_id)
+    except Exception:  # noqa: BLE001 - assinatura nunca trava o cadastro
+        logger.exception("assinatura: erro ao ler estado, liberando cadastro")
+        return None
+    if linha is None:
+        return None
+    estado = estado_assinatura(linha)
+    if tipo == "imovel":
+        pode, mensagem = pode_cadastrar_imovel(
+            estado, _contar_imoveis(cur, proprietario_id))
+    else:
+        pode, mensagem = pode_cadastrar_contrato(estado)
+    if pode:
+        return None
+    return jsonify({
+        "erro": mensagem,
+        "assinatura": estado,
+        "upgrade_url": "/assinatura.html",
+    }), 403
+
+
+def _pix_assinatura_config():
+    """Config do Pix da mensalidade, só do ambiente. None se incompleta."""
+    chave = os.environ.get("ASSINATURA_CHAVE_PIX", "").strip()
+    nome = os.environ.get("ASSINATURA_NOME", "").strip()
+    cidade = os.environ.get("ASSINATURA_CIDADE", "").strip()
+    if not chave or not nome or not cidade:
+        return None
+    return {"chave_pix": chave, "nome": nome, "cidade": cidade}
+
+
+def _copia_e_cola_assinatura(linha):
+    """Copia e Cola da mensalidade pendente, ou None sem config/pendência."""
+    config = _pix_assinatura_config()
+    plano = (linha or {}).get("plano_pendente")
+    txid = (linha or {}).get("assinatura_txid")
+    if not config or plano not in PLANOS or not txid:
+        return None
+    return gerar_copia_e_cola(
+        config["chave_pix"], config["nome"], config["cidade"],
+        PLANOS[plano]["preco"], txid,
+    )
+
+
+@app.get("/api/assinatura")
+def minha_assinatura():
+    """Plano atual, limite, uso, dias de teste, pendência e planos."""
+    dono = _dono_id()
+    planos = [
+        {"id": pid, "nome": d["nome"], "preco": d["preco"],
+         "limite_imoveis": d["limite_imoveis"]}
+        for pid, d in PLANOS.items()
+    ]
+    base = {"planos": planos, "cobranca_ativada": _pix_assinatura_config() is not None}
+    if not dono:
+        return jsonify({**base, "erro": "Entre com sua conta de proprietário "
+                        "para ver sua assinatura"}), 401
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                linha = _linha_assinatura(cur, dono)
+                imoveis_atual = _contar_imoveis(cur, dono)
+        estado = estado_assinatura(linha)
+        pendente = None
+        if linha and linha.get("plano_pendente") in PLANOS:
+            pendente = {
+                "plano": linha["plano_pendente"],
+                "plano_nome": PLANOS[linha["plano_pendente"]]["nome"],
+                "valor": PLANOS[linha["plano_pendente"]]["preco"],
+                "txid": linha.get("assinatura_txid"),
+                "copia_e_cola": _copia_e_cola_assinatura(linha),
+                "qr_url": "/api/assinatura/pix/qr.png",
+                "comprovante_enviado": bool(linha.get("assinatura_comprovante_hash")),
+                "comprovante_nome": linha.get("assinatura_comprovante_nome"),
+            }
+        return jsonify({
+            **base,
+            "ok": True,
+            "assinatura": estado,
+            "imoveis_atual": imoveis_atual,
+            "pendente": pendente,
+            "migracao_006_pendente": linha is None,
+            "aviso": ("Rode a migração 006 no Neon para ativar plano, teste "
+                      "e limite de imóveis." if linha is None else None),
+        })
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/assinatura/assinar")
+def assinar_plano():
+    """Assinar/upgrade pagando Pix direto da mensalidade.
+
+    Gera QR + Copia e Cola para a chave do ambiente e guarda o plano
+    como pendente. O plano só ativa depois do comprovante e da
+    confirmação manual do admin (30 dias). Sem as variáveis do Pix,
+    devolve que a cobrança ainda não foi ativada — sem fingir cobrança.
+    """
+    dono = _dono_id()
+    if not dono:
+        return jsonify({"erro": "Entre com sua conta de proprietário para assinar"}), 401
+    limitado = _limitar("assinar", 10)
+    if limitado:
+        return limitado
+    dados = request.get_json(silent=True) or {}
+    plano = (dados.get("plano") or "").strip().lower()
+    if plano not in PLANOS:
+        return jsonify({"erro": "Plano inválido. Escolha gratis, essencial ou profissional."}), 400
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                linha = _linha_assinatura(cur, dono)
+                if linha is None:
+                    return jsonify({
+                        "erro": "Rode a migração 006 no Neon antes de assinar "
+                                "(plano/teste/limite ainda não estão ativos).",
+                        "migracao_006_pendente": True,
+                    }), 409
+                if plano == "gratis":
+                    cur.execute(
+                        "update proprietarios set plano='gratis', "
+                        "assinatura_status='ativo', proximo_vencimento=null, "
+                        "plano_pendente=null, assinatura_txid=null "
+                        "where id=%s",
+                        (dono,),
+                    )
+                    conn.commit()
+                    return jsonify({"ok": True, "plano": "gratis",
+                                    "mensagem": "Você voltou ao plano Grátis (1 imóvel). "
+                                                "Nada foi apagado."})
+                if _pix_assinatura_config() is None:
+                    return jsonify({
+                        "ok": False,
+                        "cobranca_ativada": False,
+                        "erro": "A cobrança da mensalidade ainda não foi ativada: "
+                                "nenhum Pix foi gerado e seu plano não mudou. "
+                                "Seu teste grátis continua valendo.",
+                    }), 503
+                txid = gerar_txid_assinatura(dono)
+                cur.execute(
+                    "update proprietarios set plano_pendente=%s, assinatura_txid=%s, "
+                    "assinatura_comprovante_hash=null, assinatura_comprovante_nome=null, "
+                    "assinatura_comprovante_em=null where id=%s "
+                    "returning plano_pendente, assinatura_txid",
+                    (plano, txid, dono),
+                )
+                atualizada = cur.fetchone()
+            conn.commit()
+        return jsonify({
+            "ok": True,
+            "plano_pendente": plano,
+            "valor": PLANOS[plano]["preco"],
+            "txid": txid,
+            "copia_e_cola": _copia_e_cola_assinatura(atualizada),
+            "qr_url": "/api/assinatura/pix/qr.png",
+            "mensagem": "Pague o Pix da mensalidade pelo QR Code ou Copia e Cola "
+                        "e envie o comprovante aqui. O plano ativa por 30 dias "
+                        "depois da confirmação.",
+        })
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.get("/api/assinatura/pix/qr.png")
+def qr_pix_assinatura():
+    """QR Code do Pix da mensalidade pendente do proprietário logado."""
+    dono = _dono_id()
+    if not dono:
+        return jsonify({"erro": "Faça login primeiro"}), 401
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                linha = _linha_assinatura(cur, dono)
+        copia_e_cola = _copia_e_cola_assinatura(linha)
+        if not copia_e_cola:
+            return jsonify({"erro": "Nenhuma mensalidade pendente com Pix gerado"}), 404
+        img = qrcode.make(copia_e_cola)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        return send_file(buf, mimetype="image/png")
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/assinatura/comprovante")
+def comprovante_assinatura():
+    """Comprovante do Pix da mensalidade, aguardando confirmação do admin."""
+    dono = _dono_id()
+    if not dono:
+        return jsonify({"erro": "Faça login primeiro"}), 401
+    arquivo = request.files.get("comprovante")
+    if not arquivo or not arquivo.filename:
+        return jsonify({"erro": "Envie o arquivo do comprovante"}), 400
+    if "." not in arquivo.filename or arquivo.filename.rsplit(".", 1)[1].lower() not in ("pdf", "jpg", "jpeg", "png"):
+        return jsonify({"erro": "Comprovante precisa ser PDF ou imagem (jpg/png)"}), 400
+    try:
+        conteudo = arquivo.read()
+        hash_comprovante = hashlib.sha256(conteudo).hexdigest()
+        nome_seguro = f"assinatura-{dono}-{secure_filename(arquivo.filename)}"
+        tipo = "application/pdf" if nome_seguro.lower().endswith(".pdf") else "image/jpeg"
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                linha = _linha_assinatura(cur, dono)
+                if not linha or linha.get("plano_pendente") not in PLANOS:
+                    return jsonify({"erro": "Escolha um plano e gere o Pix antes "
+                                             "de enviar o comprovante"}), 409
+                salvar_arquivo(nome_seguro, conteudo, tipo)
+                cur.execute(
+                    "update proprietarios set assinatura_comprovante_hash=%s, "
+                    "assinatura_comprovante_nome=%s, assinatura_comprovante_em=now() "
+                    "where id=%s",
+                    (hash_comprovante, nome_seguro, dono),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "hash": hash_comprovante,
+                        "mensagem": "Comprovante enviado. O plano ativa por 30 dias "
+                                    "depois da confirmação."})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+def _admin_sem_conta_propria():
+    """Admin = login APP_PASSWORD (sem proprietario_id na sessão)."""
+    return _dono_id() is None
+
+
+@app.get("/api/admin/assinaturas/pendentes")
+def admin_assinaturas_pendentes():
+    """Admin: mensalidades aguardando confirmação manual."""
+    if not _admin_sem_conta_propria():
+        return _sem_acesso()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                if not _colunas_assinatura_existem(cur):
+                    return jsonify({"ok": True, "pendentes": [],
+                                    "migracao_006_pendente": True})
+                cur.execute(
+                    "select id, nome, email, plano, assinatura_status, plano_pendente, "
+                    "assinatura_txid, assinatura_comprovante_nome, "
+                    "assinatura_comprovante_hash, assinatura_comprovante_em, "
+                    "proximo_vencimento from proprietarios "
+                    "where plano_pendente is not null "
+                    "order by assinatura_comprovante_em nulls last, nome"
+                )
+                linhas = cur.fetchall()
+        pendentes = []
+        for linha in linhas:
+            plano = linha.get("plano_pendente")
+            pendentes.append({
+                "proprietario_id": str(linha["id"]),
+                "nome": linha.get("nome"),
+                "email": linha.get("email"),
+                "plano_atual": linha.get("plano"),
+                "plano_pendente": plano,
+                "valor": PLANOS[plano]["preco"] if plano in PLANOS else None,
+                "txid": linha.get("assinatura_txid"),
+                "comprovante_enviado": bool(linha.get("assinatura_comprovante_hash")),
+                "comprovante_nome": linha.get("assinatura_comprovante_nome"),
+                "comprovante_em": (linha["assinatura_comprovante_em"].isoformat()
+                                    if linha.get("assinatura_comprovante_em") else None),
+            })
+        return jsonify({"ok": True, "pendentes": pendentes})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/admin/assinaturas/<proprietario_id>/confirmar")
+def admin_confirmar_assinatura(proprietario_id):
+    """Admin confirma o Pix recebido: ativa o plano pendente por 30 dias.
+
+    Renovação antecipada soma 30 dias ao vencimento atual, se ele ainda
+    estiver no futuro. Proprietário com conta própria não confirma (403).
+    """
+    if not _admin_sem_conta_propria():
+        return _sem_acesso()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                linha = _linha_assinatura(cur, proprietario_id)
+                if not linha:
+                    return jsonify({"erro": "Proprietário não encontrado ou "
+                                             "migração 006 pendente"}), 404
+                plano = linha.get("plano_pendente")
+                if plano not in PLANOS or plano == "gratis":
+                    return jsonify({"erro": "Nenhuma mensalidade pendente para confirmar"}), 409
+                vencimento = proximo_vencimento_apos_pagamento(
+                    linha.get("proximo_vencimento"))
+                cur.execute(
+                    "update proprietarios set plano=%s, assinatura_status='ativo', "
+                    "proximo_vencimento=%s, plano_pendente=null, "
+                    "assinatura_confirmada_em=now() where id=%s",
+                    (plano, vencimento, proprietario_id),
+                )
+            conn.commit()
+        return jsonify({"ok": True, "plano": plano,
+                        "proximo_vencimento": vencimento.isoformat(),
+                        "mensagem": f"Plano {PLANOS[plano]['nome']} ativo até "
+                                    f"{vencimento.isoformat()}."})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
+@app.post("/api/admin/assinaturas/<proprietario_id>/recusar")
+def admin_recusar_assinatura(proprietario_id):
+    """Admin recusa/limpa uma pendência (ex.: comprovante errado)."""
+    if not _admin_sem_conta_propria():
+        return _sem_acesso()
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                if not _colunas_assinatura_existem(cur):
+                    return jsonify({"erro": "Migração 006 pendente"}), 409
+                cur.execute(
+                    "update proprietarios set plano_pendente=null, assinatura_txid=null, "
+                    "assinatura_comprovante_hash=null, assinatura_comprovante_nome=null, "
+                    "assinatura_comprovante_em=null where id=%s returning id",
+                    (proprietario_id,),
+                )
+                if not cur.fetchone():
+                    return jsonify({"erro": "Proprietário não encontrado"}), 404
+            conn.commit()
+        return jsonify({"ok": True, "mensagem": "Pendência limpa. O proprietário "
+                                                 "pode gerar um Pix novo."})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
+
+
 @app.post("/api/recuperar-senha")
 def recuperar_senha():
     """Pedido de recuperação — resposta sempre genérica (não revela se o
@@ -802,7 +1186,11 @@ def job_atualizar_atrasos():
 
 @app.post("/api/webhooks/asaas")
 def webhook_asaas():
-    """Webhook Asaas (opcional): marca pago quando o pagamento é recebido/confirmado."""
+    """Webhook Asaas (opcional, aluguel): marca pago quando recebido/confirmado.
+
+    A mensalidade do proprietário NÃO usa Asaas: é Pix direto com
+    confirmação manual do admin em /api/admin/assinaturas/.../confirmar.
+    """
     token = os.environ.get("ASAAS_WEBHOOK_TOKEN", "").strip()
     if not token:
         return jsonify({"erro": "Webhook desativado: configure ASAAS_WEBHOOK_TOKEN"}), 401
@@ -956,6 +1344,9 @@ def criar_imovel():
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                bloqueio = _bloqueio_cadastro(cur, proprietario_id, "imovel")
+                if bloqueio:
+                    return bloqueio
                 cur.execute(
                     "insert into imoveis "
                     "(proprietario_id, endereco, cidade, uf, valor_aluguel, "
@@ -1120,6 +1511,9 @@ def criar_contrato():
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                bloqueio = _bloqueio_cadastro(cur, proprietario_id, "contrato")
+                if bloqueio:
+                    return bloqueio
                 cur.execute(
                     "insert into contratos "
                     "(imovel_id, inquilino_id, proprietario_id, valor, inicio, "
@@ -2259,7 +2653,7 @@ _PAGINAS = {
     "cadastro-inquilino.html", "cadastro-contrato.html", "contratos.html",
     "pagamentos.html", "vistoria.html", "login.html", "inquilino.html",
     "cadastro.html", "novo-aluguel.html", "login-inquilino.html", "area-inquilino.html",
-    "index.html", "termos.html", "privacidade.html",
+    "index.html", "termos.html", "privacidade.html", "assinatura.html",
 }
 
 

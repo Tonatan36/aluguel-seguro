@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Minha assinatura</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#16324f">
+</head>
+<body>
+<header class="topo"><div class="marca"><img src="/favicon.svg" alt="Aluguel Seguro">Aluguel <span>Seguro</span><a class="sair" href="#" onclick="fetch('/api/logout',{method:'POST'}).then(function(){location.href='/login.html';});return false;">Sair</a></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu"><a href="/">Painel</a><a href="/novo-aluguel.html">Novo aluguel</a><a href="/cadastro-imovel.html">Imóveis</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><a href="/vistoria.html">Vistoria</a><a href="/assinatura.html">Minha assinatura</a></nav></header>
+
+<main><h1>Minha assinatura</h1>
+<p class="aviso" id="aviso">Carregando seu plano...</p>
+
+<section class="secao" id="atual" hidden>
+  <h2>Plano atual</h2>
+  <p id="resumo"></p>
+  <p id="uso"></p>
+</section>
+
+<section class="secao" id="pendente" hidden>
+  <h2>Mensalidade aguardando confirmação</h2>
+  <p id="pendente-texto"></p>
+  <p id="pendente-qr"></p>
+  <p><label for="copia-cola">Pix Copia e Cola</label>
+  <textarea id="copia-cola" rows="3" readonly></textarea></p>
+  <p><button type="button" id="btn-copiar">Copiar Pix</button> <span id="copiar-status"></span></p>
+  <p><label for="comprovante">Comprovante do Pix (PDF ou imagem)</label>
+  <input type="file" id="comprovante" accept=".pdf,.jpg,.jpeg,.png">
+  <button type="button" id="btn-comprovante">Enviar comprovante</button>
+  <span id="comprovante-status"></span></p>
+  <p>Depois do envio, o plano ativa por 30 dias quando o pagamento for confirmado.</p>
+</section>
+
+<section class="secao">
+  <h2>Planos</h2>
+  <p>Você começa com 30 dias de teste no Essencial. Depois, fica no Grátis (1 imóvel) ou assina pagando a mensalidade por Pix direto, sem taxa de gateway.</p>
+  <div class="cards" id="planos"></div>
+  <p id="assinar-status"></p>
+</section>
+
+<section class="secao" id="admin" hidden>
+  <h2>Confirmações pendentes (admin)</h2>
+  <ul id="admin-lista"></ul>
+</section>
+</main>
+
+<script>
+  function br(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+  function dataBr(iso) { return iso ? iso.split('-').reverse().join('/') : ''; }
+
+  fetch('/api/assinatura').then(function (r) {
+    if (r.status === 401) { location.href = '/login.html'; throw new Error('Faça login primeiro'); }
+    return r.json();
+  }).then(function (d) {
+    var aviso = document.getElementById('aviso');
+    if (!d.cobranca_ativada) {
+      aviso.textContent = 'A cobrança da mensalidade ainda não foi ativada. Seu teste grátis continua valendo e nada é cobrado agora.';
+    } else {
+      aviso.textContent = 'Mensalidade por Pix direto: pague pelo QR Code ou Copia e Cola, envie o comprovante e o plano ativa por 30 dias após a confirmação.';
+    }
+    if (d.aviso) aviso.textContent += ' ' + d.aviso;
+    var a = d.assinatura || {};
+    document.getElementById('atual').hidden = false;
+    var statusTexto = a.status_efetivo === 'teste'
+      ? 'em teste grátis' + (a.dias_teste_restantes != null ? ' (' + a.dias_teste_restantes + ' dia(s) restante(s)' + (a.teste_ate ? ', até ' + dataBr(a.teste_ate) : '') + ')' : '')
+      : a.status_efetivo === 'inadimplente'
+        ? 'mensalidade vencida — você vê tudo e o Pix do inquilino funciona, mas cadastrar imóvel/contrato novo fica pausado até regularizar'
+        : 'ativo' + (a.proximo_vencimento ? ' até ' + dataBr(a.proximo_vencimento) : '');
+    document.getElementById('resumo').textContent =
+      'Plano ' + a.plano_nome + ' (' + br(a.preco) + '/mês), ' + statusTexto + '.';
+    document.getElementById('uso').textContent =
+      'Imóveis: ' + d.imoveis_atual + ' de ' + a.limite_imoveis + ' do seu plano.';
+
+    if (d.pendente) {
+      document.getElementById('pendente').hidden = false;
+      document.getElementById('pendente-texto').textContent =
+        'Plano ' + d.pendente.plano_nome + ': ' + br(d.pendente.valor) +
+        (d.pendente.comprovante_enviado
+          ? ' — comprovante enviado, aguardando confirmação.'
+          : ' — pague o Pix abaixo e envie o comprovante.');
+      if (d.pendente.copia_e_cola) {
+        document.getElementById('pendente-qr').innerHTML =
+          '<img src="' + d.pendente.qr_url + '" alt="QR Code do Pix da mensalidade" width="220" height="220">';
+        document.getElementById('copia-cola').value = d.pendente.copia_e_cola;
+      }
+    }
+
+    var planos = document.getElementById('planos');
+    planos.innerHTML = (d.planos || []).map(function (p) {
+      var atual = a.plano_efetivo === p.id && a.status_efetivo !== 'teste';
+      return '<div class="card"><span class="rotulo">' + esc(p.nome) + '</span>' +
+        '<b>' + br(p.preco) + (p.preco ? '/mês' : '') + '</b>' +
+        '<p>Até ' + p.limite_imoveis + ' imóvel(is)</p>' +
+        (atual ? '<p><span class="badge">Plano atual</span></p>'
+               : '<p><button type="button" data-plano="' + p.id + '">' +
+                 (p.preco ? 'Assinar por Pix' : 'Voltar ao Grátis') + '</button></p>') +
+        '</div>';
+    }).join('');
+    planos.querySelectorAll('button[data-plano]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var status = document.getElementById('assinar-status');
+        status.textContent = 'Gerando...';
+        fetch('/api/assinatura/assinar', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ plano: b.dataset.plano })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+          if (j.ok) { location.reload(); return; }
+          status.textContent = j.erro || 'Não foi possível agora.';
+        }).catch(function () { status.textContent = 'Não foi possível conectar. Tente de novo.'; });
+      });
+    });
+  }).catch(function (err) {
+    document.getElementById('aviso').textContent = 'Não foi possível conectar: ' + err.message;
+  });
+
+  document.getElementById('btn-copiar').addEventListener('click', function () {
+    var campo = document.getElementById('copia-cola');
+    var status = document.getElementById('copiar-status');
+    function pronto() { status.textContent = ' Copiado!'; setTimeout(function () { status.textContent = ''; }, 2000); }
+    if (navigator.clipboard && campo.value) {
+      navigator.clipboard.writeText(campo.value).then(pronto).catch(function () { campo.select(); document.execCommand('copy'); pronto(); });
+    } else { campo.select(); document.execCommand('copy'); pronto(); }
+  });
+
+  document.getElementById('btn-comprovante').addEventListener('click', function () {
+    var arquivo = document.getElementById('comprovante').files[0];
+    var status = document.getElementById('comprovante-status');
+    if (!arquivo) { status.textContent = ' Escolha o arquivo do comprovante.'; return; }
+    var dados = new FormData();
+    dados.append('comprovante', arquivo);
+    status.textContent = ' Enviando...';
+    fetch('/api/assinatura/comprovante', { method: 'POST', body: dados })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        status.textContent = ' ' + (j.ok ? j.mensagem : ('Erro: ' + (j.erro || '')));
+        if (j.ok) setTimeout(function () { location.reload(); }, 1200);
+      })
+      .catch(function () { status.textContent = ' Não foi possível enviar. Tente de novo.'; });
+  });
+
+  // Seção do admin: só aparece para o login admin (proprietário recebe 403).
+  fetch('/api/admin/assinaturas/pendentes').then(function (r) {
+    if (!r.ok) return null;
+    return r.json();
+  }).then(function (d) {
+    if (!d || !d.pendentes) return;
+    document.getElementById('admin').hidden = false;
+    var ul = document.getElementById('admin-lista');
+    ul.innerHTML = d.pendentes.length ? d.pendentes.map(function (p) {
+      return '<li>' + esc(p.nome) + ' (' + esc(p.email) + ') — plano ' + esc(p.plano_pendente) +
+        ', ' + br(p.valor) + ', txid ' + esc(p.txid || '') + ' — ' +
+        (p.comprovante_enviado ? 'comprovante enviado (' + esc(p.comprovante_nome || '') + ')'
+                               : 'sem comprovante ainda') +
+        ' <button type="button" data-confirmar="' + p.proprietario_id + '">Confirmar recebimento</button>' +
+        ' <button type="button" data-recusar="' + p.proprietario_id + '">Recusar</button></li>';
+    }).join('') : '<li>Nenhuma mensalidade aguardando confirmação.</li>';
+    ul.querySelectorAll('button[data-confirmar]').forEach(function (b) {
+      b.addEventListener('click', function () { acaoAdmin(b.dataset.confirmar, 'confirmar'); });
+    });
+    ul.querySelectorAll('button[data-recusar]').forEach(function (b) {
+      b.addEventListener('click', function () { acaoAdmin(b.dataset.recusar, 'recusar'); });
+    });
+    function acaoAdmin(id, acao) {
+      fetch('/api/admin/assinaturas/' + id + '/' + acao, { method: 'POST' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { alert(j.mensagem || j.erro || 'Feito.'); location.reload(); });
+    }
+  }).catch(function () {});
+</script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+</body>
+</html>

@@ -1,0 +1,106 @@
+"""Assinatura/mensalidade por Pix direto — sem banco, sem Pix real."""
+from datetime import date, timedelta
+
+import assinatura
+import server
+
+
+def setup_function():
+    server._rate_limit_limpar()
+
+
+def test_planos_e_limites():
+    assert assinatura.PLANOS["gratis"] == {"nome": "Grátis", "preco": 0.0, "limite_imoveis": 1}
+    assert assinatura.PLANOS["essencial"]["preco"] == 49.0
+    assert assinatura.PLANOS["essencial"]["limite_imoveis"] == 5
+    assert assinatura.PLANOS["profissional"]["preco"] == 99.0
+    assert assinatura.PLANOS["profissional"]["limite_imoveis"] == 20
+
+
+def test_teste_valido_e_vencido_volta_ao_gratis():
+    hoje = date(2026, 12, 14)
+    estado = assinatura.estado_assinatura(
+        {"plano": "essencial", "assinatura_status": "teste",
+         "teste_ate": hoje + timedelta(days=10)}, hoje=hoje)
+    assert estado["plano_efetivo"] == "essencial"
+    assert estado["limite_imoveis"] == 5
+    assert estado["dias_teste_restantes"] == 10
+    vencido = assinatura.estado_assinatura(
+        {"plano": "essencial", "assinatura_status": "teste",
+         "teste_ate": hoje - timedelta(days=1)}, hoje=hoje)
+    assert vencido["plano_efetivo"] == "gratis"
+    assert vencido["limite_imoveis"] == 1
+    assert vencido["bloqueio_leve"] is False
+
+
+def test_sem_linha_nao_bloqueia():
+    estado = assinatura.estado_assinatura(None, hoje=date(2026, 12, 14))
+    assert estado["status_efetivo"] == "teste"
+    assert estado["bloqueio_leve"] is False
+
+
+def test_limite_e_bloqueio_leve():
+    gratis = assinatura.estado_assinatura(
+        {"plano": "gratis", "assinatura_status": "ativo"})
+    pode, mensagem = assinatura.pode_cadastrar_imovel(gratis, 1)
+    assert pode is False and "upgrade" in mensagem
+    assert assinatura.pode_cadastrar_imovel(gratis, 0)[0] is True
+    inadimplente = assinatura.estado_assinatura(
+        {"plano": "essencial", "assinatura_status": "inadimplente"})
+    assert inadimplente["bloqueio_leve"] is True
+    assert assinatura.pode_cadastrar_imovel(inadimplente, 0)[0] is False
+    assert assinatura.pode_cadastrar_contrato(inadimplente)[0] is False
+    # Ativo com vencimento passado vira inadimplente efetivo.
+    hoje = date(2026, 12, 14)
+    vencido = assinatura.estado_assinatura(
+        {"plano": "essencial", "assinatura_status": "ativo",
+         "proximo_vencimento": hoje - timedelta(days=1)}, hoje=hoje)
+    assert vencido["status_efetivo"] == "inadimplente"
+
+
+def test_renovacao_soma_30_dias():
+    hoje = date(2026, 12, 14)
+    assert assinatura.proximo_vencimento_apos_pagamento(None, hoje=hoje) == hoje + timedelta(days=30)
+    futuro = hoje + timedelta(days=10)
+    assert assinatura.proximo_vencimento_apos_pagamento(futuro, hoje=hoje) == futuro + timedelta(days=30)
+    passado = hoje - timedelta(days=5)
+    assert assinatura.proximo_vencimento_apos_pagamento(passado, hoje=hoje) == hoje + timedelta(days=30)
+
+
+def test_txid_assinatura_formato():
+    txid = assinatura.gerar_txid_assinatura("12345678-aaaa-bbbb", aleatorio="deadbeef")
+    assert txid.isalnum() and len(txid) <= 25 and txid.startswith("ASSIN")
+
+
+def test_pix_config_sem_variaveis(monkeypatch):
+    for nome in ("ASSINATURA_CHAVE_PIX", "ASSINATURA_NOME", "ASSINATURA_CIDADE"):
+        monkeypatch.delenv(nome, raising=False)
+    assert server._pix_assinatura_config() is None
+    # Incompleta também não ativa.
+    monkeypatch.setenv("ASSINATURA_CHAVE_PIX", "chave-de-teste")
+    assert server._pix_assinatura_config() is None
+    monkeypatch.setenv("ASSINATURA_NOME", "Recebedor Teste")
+    monkeypatch.setenv("ASSINATURA_CIDADE", "Joao Pessoa")
+    config = server._pix_assinatura_config()
+    assert config["nome"] == "Recebedor Teste"
+    copia = server._copia_e_cola_assinatura(
+        {"plano_pendente": "essencial", "assinatura_txid": "ASSINTESTE123"})
+    assert copia and "49.00" in copia and "ASSINTESTE123" in copia
+
+
+def test_assinatura_sem_conta_401_e_admin_403_para_proprietario():
+    client = server.app.test_client()
+    assert client.get("/api/assinatura").status_code == 401
+    assert client.post("/api/assinatura/assinar", json={"plano": "essencial"}).status_code == 401
+    with client.session_transaction() as sess:
+        sess["logado"] = True
+        sess["proprietario_id"] = "prop-1"
+    assert client.get("/api/admin/assinaturas/pendentes").status_code == 403
+    assert client.post("/api/admin/assinaturas/prop-1/confirmar").status_code == 403
+
+
+def test_pagina_assinatura_servida():
+    client = server.app.test_client()
+    resp = client.get("/assinatura.html")
+    assert resp.status_code == 200
+    assert "Minha assinatura" in resp.get_data(as_text=True)
