@@ -1,24 +1,26 @@
 """Planos e assinatura do proprietário — lógica pura, sem banco.
 
-Desenho aprovado (14/12/2026), em modo de teste:
-- Grátis: R$ 0, 1 imóvel.
-- Essencial: R$ 49/mês, até 10 imóveis.
-- Profissional: R$ 99/mês, até 20 imóveis.
-- Quem chega ganha 30 dias de teste no Essencial; vencido o teste sem
-  assinar, volta ao Grátis (não apaga nada, só não cadastra imóvel novo
-  acima do limite).
-- Inadimplente (mensalidade vencida): bloqueio leve — entra e vê tudo,
-  o Pix do inquilino continua, mas não cadastra imóvel nem contrato novo
-  até regularizar em Minha assinatura.
+Planos aprovados por Ewerton em 15/12/2026 (sem plano grátis permanente):
+- Essencial: R$ 39,90/mês, até 3 imóveis.
+- Profissional: R$ 69/mês, até 10 imóveis.
+- Premium: R$ 119/mês, até 20 imóveis.
+- Quem chega ganha 30 dias de teste no Essencial. Vencido o teste sem
+  assinar, bloqueio leve — não apaga nada: entra e vê tudo, o Pix do
+  inquilino continua, mas não cadastra imóvel nem contrato novo até
+  assinar em Minha assinatura.
+- Inadimplente (mensalidade vencida): mesmo bloqueio leve até regularizar.
+- Conta antiga no plano "gratis" (desenho anterior) é tratada como
+  Essencial sem assinatura ativa: bloqueio leve até assinar, sem apagar
+  dados e sem migração nova (o campo plano já é texto livre).
 """
 import re
 import secrets
 from datetime import date, timedelta
 
 PLANOS = {
-    "gratis": {"nome": "Grátis", "preco": 0.0, "limite_imoveis": 1},
-    "essencial": {"nome": "Essencial", "preco": 49.0, "limite_imoveis": 10},
-    "profissional": {"nome": "Profissional", "preco": 99.0, "limite_imoveis": 20},
+    "essencial": {"nome": "Essencial", "preco": 39.90, "limite_imoveis": 3},
+    "profissional": {"nome": "Profissional", "preco": 69.0, "limite_imoveis": 10},
+    "premium": {"nome": "Premium", "preco": 119.0, "limite_imoveis": 20},
 }
 
 DIAS_TESTE = 30
@@ -44,8 +46,12 @@ def estado_assinatura(linha, hoje=None):
     hoje = hoje or date.today()
     linha = linha or {}
     plano = (linha.get("plano") or "essencial").strip().lower()
-    if plano not in PLANOS:
-        plano = "gratis"
+    plano_legado_sem_assinatura = plano not in PLANOS
+    if plano_legado_sem_assinatura:
+        # "gratis" do desenho anterior (ou valor desconhecido): não existe
+        # mais plano grátis permanente; cai no Essencial e, se não houver
+        # teste válido nem mensalidade ativa, o bloqueio leve vale abaixo.
+        plano = "essencial"
     status = (linha.get("assinatura_status") or "teste").strip().lower()
     if status not in ("teste", "ativo", "inadimplente"):
         status = "teste"
@@ -61,12 +67,16 @@ def estado_assinatura(linha, hoje=None):
         elif teste_ate >= hoje:
             dias_teste_restantes = (teste_ate - hoje).days
         else:
-            # Teste vencido sem assinar: volta ao Grátis, sem bloqueio total.
-            plano_efetivo = "gratis"
+            # Teste vencido sem assinar: bloqueio leve, sem apagar dados.
+            status_efetivo = "teste_vencido"
             dias_teste_restantes = 0
     elif status == "ativo":
-        if plano != "gratis" and proximo_vencimento is not None and proximo_vencimento < hoje:
+        if proximo_vencimento is not None and proximo_vencimento < hoje:
             status_efetivo = "inadimplente"
+        elif plano_legado_sem_assinatura and proximo_vencimento is None:
+            # Conta antiga "gratis" ativa sem vencimento: sem plano grátis
+            # permanente, precisa assinar para cadastrar de novo.
+            status_efetivo = "teste_vencido"
 
     inadimplente = status_efetivo == "inadimplente"
     return {
@@ -81,19 +91,29 @@ def estado_assinatura(linha, hoje=None):
         "dias_teste_restantes": dias_teste_restantes,
         "proximo_vencimento": proximo_vencimento.isoformat() if proximo_vencimento else None,
         "inadimplente": inadimplente,
-        "bloqueio_leve": inadimplente,
+        "bloqueio_leve": status_efetivo in ("inadimplente", "teste_vencido"),
         "plano_pendente": linha.get("plano_pendente"),
     }
+
+
+def _mensagem_bloqueio(estado, o_que):
+    if estado.get("status_efetivo") == "teste_vencido":
+        return (
+            "Seu teste grátis acabou. Você continua vendo tudo e o Pix do "
+            f"inquilino funciona, mas cadastrar {o_que} fica pausado até "
+            "assinar um plano em Minha assinatura. Nada foi apagado."
+        )
+    return (
+        "Sua mensalidade está vencida. Você continua vendo tudo e o Pix "
+        f"do inquilino funciona, mas cadastrar {o_que} fica pausado "
+        "até regularizar em Minha assinatura."
+    )
 
 
 def pode_cadastrar_imovel(estado, imoveis_atual):
     """(pode, mensagem) para cadastrar um imóvel novo."""
     if estado["bloqueio_leve"]:
-        return False, (
-            "Sua mensalidade está vencida. Você continua vendo tudo e o Pix "
-            "do inquilino funciona, mas cadastrar imóvel novo fica pausado "
-            "até regularizar em Minha assinatura."
-        )
+        return False, _mensagem_bloqueio(estado, "imóvel novo")
     if imoveis_atual >= estado["limite_imoveis"]:
         return False, (
             f"Seu plano {estado['plano_nome']} permite "
@@ -107,11 +127,7 @@ def pode_cadastrar_imovel(estado, imoveis_atual):
 def pode_cadastrar_contrato(estado):
     """(pode, mensagem) para cadastrar um contrato novo."""
     if estado["bloqueio_leve"]:
-        return False, (
-            "Sua mensalidade está vencida. Você continua vendo tudo e o Pix "
-            "do inquilino funciona, mas cadastrar contrato novo fica pausado "
-            "até regularizar em Minha assinatura."
-        )
+        return False, _mensagem_bloqueio(estado, "contrato novo")
     return True, ""
 
 

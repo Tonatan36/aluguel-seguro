@@ -8,14 +8,16 @@ def test_raiz_sem_login_mostra_landing():
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
     assert "Segurança para o proprietário. Tudo registrado." in html
-    assert "Criar conta grátis" in html
+    assert "Começar 30 dias grátis" in html
     assert 'href="/cadastro.html"' in html
     assert 'href="/login.html"' in html
     assert 'href="/login-inquilino.html"' in html
     # Benefícios e planos do desenho aprovado.
     for trecho in ("gov.br", "Pix direto, sem taxa", "Vistoria com fotos",
                    "Login do inquilino", "Alertas de vencimento", "Dossiê completo",
-                   "R$ 49", "R$ 99", "30 dias de teste grátis", "Pix direto"):
+                   "R$ 39,90", "R$ 69", "R$ 119", "Até 3 imóveis",
+                   "Até 10 imóveis", "Até 20 imóveis",
+                   "30 dias de teste grátis", "Pix direto"):
         assert trecho in html
     # Sem menções internas na página pública.
     for interno in ("Neon", "Render", ".env", "backend"):

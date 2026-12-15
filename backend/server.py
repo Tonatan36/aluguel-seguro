@@ -640,7 +640,7 @@ def assinar_plano():
     dados = request.get_json(silent=True) or {}
     plano = (dados.get("plano") or "").strip().lower()
     if plano not in PLANOS:
-        return jsonify({"erro": "Plano inválido. Escolha gratis, essencial ou profissional."}), 400
+        return jsonify({"erro": "Plano inválido. Escolha essencial, profissional ou premium."}), 400
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -651,18 +651,6 @@ def assinar_plano():
                                 "(plano/teste/limite ainda não estão ativos).",
                         "migracao_006_pendente": True,
                     }), 409
-                if plano == "gratis":
-                    cur.execute(
-                        "update proprietarios set plano='gratis', "
-                        "assinatura_status='ativo', proximo_vencimento=null, "
-                        "plano_pendente=null, assinatura_txid=null "
-                        "where id=%s",
-                        (dono,),
-                    )
-                    conn.commit()
-                    return jsonify({"ok": True, "plano": "gratis",
-                                    "mensagem": "Você voltou ao plano Grátis (1 imóvel). "
-                                                "Nada foi apagado."})
                 if _pix_assinatura_config() is None:
                     return jsonify({
                         "ok": False,
@@ -820,7 +808,7 @@ def admin_confirmar_assinatura(proprietario_id):
                     return jsonify({"erro": "Proprietário não encontrado ou "
                                              "migração 006 pendente"}), 404
                 plano = linha.get("plano_pendente")
-                if plano not in PLANOS or plano == "gratis":
+                if plano not in PLANOS:
                     return jsonify({"erro": "Nenhuma mensalidade pendente para confirmar"}), 409
                 vencimento = proximo_vencimento_apos_pagamento(
                     linha.get("proximo_vencimento"))

@@ -1,12 +1,14 @@
 -- Migração 006 — assinatura/mensalidade do proprietário (modo de teste).
 -- Rodar 1 vez no SQL Editor do Neon. Idempotente (if not exists).
 --
--- Planos: gratis (1 imóvel) | essencial (R$ 49/mês, até 5) |
---         profissional (R$ 99/mês, até 20).
--- Status: teste | ativo | inadimplente.
+-- Planos (15/12/2026, sem plano grátis permanente): essencial
+-- (R$ 39,90/mês, até 3 imóveis) | profissional (R$ 69/mês, até 10) |
+-- premium (R$ 119/mês, até 20). Preço/limite vivem no código
+-- (backend/assinatura.py); esta migração não precisa ser refeita.
+-- Status: teste | ativo | inadimplente (teste vencido sem assinar vira
+-- bloqueio leve no código, sem apagar dados).
 -- Contas existentes e novas começam com 30 dias de teste no Essencial
--- (teste_ate = hoje + 30). Vencido o teste sem assinar, o app volta ao
--- Grátis sozinho — nada é apagado, só não cadastra imóvel acima do limite.
+-- (teste_ate = hoje + 30).
 -- Cobrança: Pix direto para a chave configurada no ambiente do servidor
 -- (ASSINATURA_CHAVE_PIX / ASSINATURA_NOME / ASSINATURA_CIDADE), sem
 -- gateway. O proprietário envia o comprovante e o admin confirma

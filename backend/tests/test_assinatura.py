@@ -10,27 +10,42 @@ def setup_function():
 
 
 def test_planos_e_limites():
-    assert assinatura.PLANOS["gratis"] == {"nome": "Grátis", "preco": 0.0, "limite_imoveis": 1}
-    assert assinatura.PLANOS["essencial"]["preco"] == 49.0
-    assert assinatura.PLANOS["essencial"]["limite_imoveis"] == 10
-    assert assinatura.PLANOS["profissional"]["preco"] == 99.0
-    assert assinatura.PLANOS["profissional"]["limite_imoveis"] == 20
+    # Planos aprovados em 15/12: sem plano grátis permanente.
+    assert "gratis" not in assinatura.PLANOS
+    assert assinatura.PLANOS["essencial"] == {
+        "nome": "Essencial", "preco": 39.90, "limite_imoveis": 3}
+    assert assinatura.PLANOS["profissional"] == {
+        "nome": "Profissional", "preco": 69.0, "limite_imoveis": 10}
+    assert assinatura.PLANOS["premium"] == {
+        "nome": "Premium", "preco": 119.0, "limite_imoveis": 20}
 
 
-def test_teste_valido_e_vencido_volta_ao_gratis():
+def test_teste_valido_e_vencido_bloqueio_leve():
     hoje = date(2026, 12, 14)
     estado = assinatura.estado_assinatura(
         {"plano": "essencial", "assinatura_status": "teste",
          "teste_ate": hoje + timedelta(days=10)}, hoje=hoje)
     assert estado["plano_efetivo"] == "essencial"
-    assert estado["limite_imoveis"] == 10
+    assert estado["limite_imoveis"] == 3
     assert estado["dias_teste_restantes"] == 10
+    assert estado["bloqueio_leve"] is False
     vencido = assinatura.estado_assinatura(
         {"plano": "essencial", "assinatura_status": "teste",
          "teste_ate": hoje - timedelta(days=1)}, hoje=hoje)
-    assert vencido["plano_efetivo"] == "gratis"
-    assert vencido["limite_imoveis"] == 1
-    assert vencido["bloqueio_leve"] is False
+    # Sem plano grátis permanente: teste vencido = bloqueio leve, sem
+    # apagar dados (vê tudo, Pix do inquilino funciona).
+    assert vencido["plano_efetivo"] == "essencial"
+    assert vencido["status_efetivo"] == "teste_vencido"
+    assert vencido["bloqueio_leve"] is True
+    pode, mensagem = assinatura.pode_cadastrar_imovel(vencido, 0)
+    assert pode is False and "teste grátis acabou" in mensagem
+    assert assinatura.pode_cadastrar_contrato(vencido)[0] is False
+    # Conta antiga "gratis" ativa sem vencimento também não fica grátis
+    # para sempre: cai no Essencial com bloqueio leve até assinar.
+    legado = assinatura.estado_assinatura(
+        {"plano": "gratis", "assinatura_status": "ativo"}, hoje=hoje)
+    assert legado["plano_efetivo"] == "essencial"
+    assert legado["bloqueio_leve"] is True
 
 
 def test_sem_linha_nao_bloqueia():
@@ -40,11 +55,12 @@ def test_sem_linha_nao_bloqueia():
 
 
 def test_limite_e_bloqueio_leve():
-    gratis = assinatura.estado_assinatura(
-        {"plano": "gratis", "assinatura_status": "ativo"})
-    pode, mensagem = assinatura.pode_cadastrar_imovel(gratis, 1)
+    essencial = assinatura.estado_assinatura(
+        {"plano": "essencial", "assinatura_status": "ativo",
+         "proximo_vencimento": date(2027, 1, 14)})
+    pode, mensagem = assinatura.pode_cadastrar_imovel(essencial, 3)
     assert pode is False and "upgrade" in mensagem
-    assert assinatura.pode_cadastrar_imovel(gratis, 0)[0] is True
+    assert assinatura.pode_cadastrar_imovel(essencial, 2)[0] is True
     inadimplente = assinatura.estado_assinatura(
         {"plano": "essencial", "assinatura_status": "inadimplente"})
     assert inadimplente["bloqueio_leve"] is True
@@ -85,7 +101,7 @@ def test_pix_config_sem_variaveis(monkeypatch):
     assert config["nome"] == "Recebedor Teste"
     copia = server._copia_e_cola_assinatura(
         {"plano_pendente": "essencial", "assinatura_txid": "ASSINTESTE123"})
-    assert copia and "49.00" in copia and "ASSINTESTE123" in copia
+    assert copia and "39.90" in copia and "ASSINTESTE123" in copia
 
 
 def test_assinatura_sem_conta_401_e_admin_403_para_proprietario():
