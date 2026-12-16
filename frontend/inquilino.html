@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Área do inquilino</title>
+<style>body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:640px;padding:0 1rem}ul{padding-left:1.2rem}li{margin-bottom:.6rem}img{max-width:220px}button{margin:.2rem .2rem .2rem 0;background:#16324f;color:#fff;border:0;border-radius:8px;padding:.45rem .9rem;cursor:pointer}button:disabled{opacity:.5;cursor:default}.ok{color:#177245;font-weight:600}</style>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div></header>
+
+<h1>Área do inquilino</h1>
+<p>Veja seu contrato, pague o Pix e envie o comprovante. Este link é pessoal, tem validade e pode ser revogado pelo proprietário.</p>
+<div id="conteudo">Carregando...</div>
+<script>
+var API = ''; // mesma origem: funciona local e no deploy
+var params = new URLSearchParams(location.search);
+var id = params.get('contrato');
+var token = params.get('token') || '';
+var cabecalhoToken = token ? { 'X-Link-Token': token } : {};
+var sufixoToken = token ? '?token=' + encodeURIComponent(token) : '';
+function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+if (!id) document.getElementById('conteudo').textContent = 'Link incompleto. Peça um link novo ao proprietário ou faça login como inquilino.';
+else fetch(API + '/api/inquilino/' + id, { headers: cabecalhoToken }).then(function (r) { return r.json(); }).then(function (d) {
+  if (d.erro || !d.contrato) { document.getElementById('conteudo').textContent = d.link_invalido ? 'Este link expirou ou foi revogado. Peça um link novo ao proprietário ou faça login como inquilino.' : 'Contrato não encontrado. Peça um link novo ao proprietário.'; return; }
+  var c = d.contrato;
+  var html = '<p>Contrato: R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + esc(c.inicio) + ' a ' + esc(c.fim) + ' · ' + esc(c.status) + '</p>' +
+    (c.pdf_url ? '<p><a href="' + esc(c.pdf_url) + '" target="_blank" rel="noopener">Ver contrato assinado</a></p>' : '') +
+    '<h2>Cobranças</h2><ul>' +
+    d.pagamentos.map(function (p) {
+      var linha = '<li>R$ ' + parseFloat(p.valor).toFixed(2) + ' · venc. ' + esc(p.vencimento) + ' · ' + esc(p.status);
+      // Detalhamento do valor com multa e juros, ANTES do QR Code.
+      if (p.dias_atraso > 0 && p.valor_atualizado) {
+        linha += '<br><span style="background:#fff7e6;border:1px solid #f0c36d;border-radius:8px;padding:.4rem .6rem;display:inline-block;margin-top:.3rem;">' +
+          'Principal R$ ' + parseFloat(p.valor_original || p.valor).toFixed(2) +
+          ' + Multa R$ ' + parseFloat(p.multa || 0).toFixed(2) +
+          ' + Juros R$ ' + parseFloat(p.juros || 0).toFixed(2) + ' por ' + p.dias_atraso + ' dia(s) de atraso' +
+          ' = <strong>Total a pagar R$ ' + parseFloat(p.valor_atualizado).toFixed(2) + '</strong></span>';
+      }
+      if (p.txid) {
+        linha += '<br><img src="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/pix/qr.png' + sufixoToken + '">' +
+          '<br><button class="copiar-pix" data-id="' + p.id + '">Copiar Pix Copia e Cola</button>';
+      }
+      if (p.status === 'pago') {
+        linha += '<br><span class="ok">Pagamento confirmado.</span> <a href="' + API + '/api/inquilino/' + id + '/pagamentos/' + p.id + '/recibo.pdf' + sufixoToken + '">Baixar recibo</a>';
+      } else if (p.comprovante_hash) {
+        linha += '<br><span class="ok">Comprovante enviado' + (p.comprovante_nome ? ' (' + esc(p.comprovante_nome) + ')' : '') + ' — aguardando confirmação.</span>';
+      } else {
+        linha += ' <input type="file" data-id="' + p.id + '" class="comp">';
+      }
+      return linha + '</li>';
+    }).join('') + '</ul>';
+  document.getElementById('conteudo').innerHTML = html;
+  document.querySelectorAll('button.copiar-pix').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      fetch(API + '/api/inquilino/' + id + '/pagamentos/' + btn.dataset.id + '/pix', { headers: cabecalhoToken })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          var texto = j.copia_e_cola || '';
+          function feito() { btn.textContent = 'Copiado!'; setTimeout(function () { btn.textContent = 'Copiar Pix Copia e Cola'; }, 2000); }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(texto).then(feito, function () { prompt('Copie o Pix Copia e Cola:', texto); });
+          } else { prompt('Copie o Pix Copia e Cola:', texto); }
+        });
+    });
+  });
+  // Chamado de manutenção (título, descrição e foto opcional por URL).
+  var manut = '<h2>Pedir manutenção</h2>' +
+    '<form id="form-manut"><label>Título *<br><input id="man-titulo" required placeholder="Ex.: Torneira vazando"></label><br>' +
+    '<label>Descrição<br><textarea id="man-desc" rows="3" placeholder="Descreva o problema"></textarea></label><br>' +
+    '<label>Foto (URL, opcional)<br><input id="man-foto" placeholder="https://..."></label><br>' +
+    '<button type="submit">Pedir manutenção</button> <span id="man-status"></span></form>' +
+    '<p>Seu pedido fica registrado no aluguel e o proprietário vê no painel.</p>';
+  var aceite = '<h2>Aceite no app</h2>' +
+    '<p>Registro interno complementar, com nome, data/hora, IP e hash do contrato. Não substitui a assinatura no gov.br.</p>' +
+    '<form id="form-aceite"><label>Seu nome completo<br><input id="aceite-nome" required placeholder="Nome completo"></label><br>' +
+    '<label><input type="checkbox" id="aceite-check"> Li o contrato e aceito as condições registradas no Aluguel Seguro.</label><br>' +
+    '<button type="submit">Registrar meu aceite</button> <span id="aceite-status"></span></form>';
+  document.getElementById('conteudo').insertAdjacentHTML('beforeend', aceite + manut);
+  document.getElementById('form-aceite').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var nome = document.getElementById('aceite-nome').value.trim();
+    if (nome.length < 3 || !document.getElementById('aceite-check').checked) {
+      document.getElementById('aceite-status').textContent = ' Digite seu nome completo e marque o aceite.'; return;
+    }
+    fetch(API + '/api/inquilino/' + id + '/aceite', {
+      method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, cabecalhoToken),
+      body: JSON.stringify({ nome: nome, aceito: true })
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      document.getElementById('aceite-status').textContent = j.ok
+        ? ' Aceite registrado no app. Ele não substitui a assinatura no gov.br.'
+        : ' ' + (j.erro || 'Erro ao registrar.');
+    });
+  });
+  document.getElementById('form-manut').addEventListener('submit', function (e) {
+    e.preventDefault();
+    fetch(API + '/api/inquilino/' + id + '/manutencoes', {
+      method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, cabecalhoToken),
+      body: JSON.stringify({ titulo: document.getElementById('man-titulo').value, descricao: document.getElementById('man-desc').value, foto_url: document.getElementById('man-foto').value || null })
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      document.getElementById('man-status').textContent = j.ok ? ' Pedido enviado.' : ' ' + (j.erro || 'Erro ao enviar.');
+      if (j.ok) document.getElementById('form-manut').reset();
+    });
+  });
+  document.querySelectorAll('input.comp').forEach(function (inp) {
+    inp.addEventListener('change', function () {
+      if (!inp.files[0]) return;
+      inp.disabled = true;
+      var fd = new FormData(); fd.append('comprovante', inp.files[0]);
+      fetch(API + '/api/inquilino/' + id + '/pagamentos/' + inp.dataset.id + '/comprovante', { method: 'POST', headers: cabecalhoToken, body: fd })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          var li = inp.closest('li');
+          var aviso = document.createElement('span');
+          aviso.className = 'ok';
+          aviso.textContent = j.ok ? 'Comprovante enviado (' + inp.files[0].name + ') — aguardando confirmação.' : 'Não foi possível enviar o comprovante.';
+          li.appendChild(document.createElement('br'));
+          li.appendChild(aviso);
+          if (!j.ok) inp.disabled = false;
+        })
+        .catch(function () { inp.disabled = false; });
+    });
+  });
+}).catch(function () { document.getElementById('conteudo').textContent = 'Não foi possível carregar. Tente novamente em instantes.'; });
+</script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+</body>
+</html>

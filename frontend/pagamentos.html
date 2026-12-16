@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Pagamentos e Linha do Tempo</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1, h2 { font-size: 1.3rem; }
+  .aviso { background: #eef4ff; border: 1px solid #9db8e8; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: .95rem; }
+  input, select { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  .linha { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  button { margin-top: 1rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .6rem 1.1rem; font-size: 1rem; cursor: pointer; }
+  button.pagar { background: #177245; padding: .4rem .8rem; font-size: .9rem; }
+  ul { padding-left: 1.2rem; }
+  li { margin-bottom: .5rem; }
+  nav { margin-top: 2rem; font-size: .95rem; }
+  .ok { color: #177245; font-weight: 600; }
+  .btn-whatsapp { display: inline-block; background: #128c4a; color: #fff; border-radius: 8px; padding: .4rem .8rem; font-size: .9rem; font-weight: 600; text-decoration: none; vertical-align: middle; }
+  .btn-whatsapp:hover { background: #0e733c; }
+  .sem-whatsapp { color: #8a6d00; font-size: .9rem; }
+  .campo-status { display: block; font-size: .85rem; color: #555; margin-top: .3rem; min-height: 1em; }
+  input[aria-invalid="true"] { border-color: #c0392b; outline-color: #c0392b; }
+</style>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu" aria-label="Menu principal"><a href="/">Painel</a><a class="menu-destaque" href="/novo-aluguel.html">+ Novo aluguel</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><details class="menu-mais"><summary>Mais &#9662;</summary><div class="menu-mais-lista"><a href="/cadastro-imovel.html">Cadastrar imóvel</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/analise-inquilino.html">Análise do inquilino</a><a href="/historico-inquilino.html">Histórico do inquilino</a><a href="/cadastro-contrato.html">Novo contrato</a><a href="/cadastro-proprietario.html">Meus dados</a><a href="/vistoria.html">Vistoria com fotos</a><a href="/assinatura.html">Minha assinatura</a></div></details></nav></header>
+
+<h1>Pagamentos</h1>
+<p class="aviso" id="aviso">Pix direto: o dinheiro cai direto na conta do proprietário, sem taxa. O proprietário confirma o recebimento depois do comprovante.</p>
+<p id="pix-box" style="display:none; background:#eef7f0; border:1px solid #9dc8a8; border-radius:8px; padding:.75rem 1rem; font-size:.9rem; word-break:break-all;"></p>
+<div id="pix-qr" style="display:none; margin-top:1rem;"><img id="pix-img" alt="QR Code Pix" style="max-width:220px;"><br><button id="copiar-pix" type="button">Copiar Pix Copia e Cola</button></div>
+<button id="gerar-mensais" type="button" style="background:#177245;">Gerar cobranças do próximo mês</button>
+<span id="mensais-status" role="status"></span>
+
+<form id="form-pagamento">
+  <label for="contrato">Contrato *</label>
+  <select id="contrato" required><option value="">Carregando...</option></select>
+
+  <div class="linha">
+    <div>
+      <label for="vencimento">Vencimento *</label>
+      <input id="vencimento" type="date" required>
+    </div>
+    <div>
+      <label for="valor">Valor (R$) *</label>
+      <input id="valor" type="text" data-mascara="moeda" placeholder="0,00" required>
+    </div>
+  </div>
+
+  <label for="meio">Meio</label>
+  <select id="meio">
+    <option value="pix">Pix</option>
+    <option value="boleto">Boleto</option>
+    <option value="cartao">Cartão</option>
+  </select>
+
+  <button type="submit">Criar cobrança</button>
+  <span id="status" role="status"></span>
+</form>
+
+<h2>Cobranças</h2>
+<ul id="pagamentos"><li>Carregando...</li></ul>
+
+<h2>Linha do tempo</h2>
+<ul id="timeline"><li>Carregando...</li></ul>
+
+<nav><a href="/">← Cadastro de imóvel</a> · <a href="/cadastro-contrato.html">Cadastro de contrato →</a></nav>
+
+<script src="/formularios.js"></script>
+<script>
+  var API = ''; // mesma origem: funciona local e no deploy
+
+  var F = window.Formularios || null;
+  function parseValorLocal(v) {
+    if (F) return F.parseValor(v);
+    var t = String(v || '').trim();
+    return t.indexOf(',') >= 0 ? parseFloat(t.replace(/\./g, '').replace(',', '.')) : parseFloat(t);
+  }
+  function erroCampo(input, mensagem, statusEl) {
+    if (F) return F.erroNoCampo(input, mensagem, statusEl);
+    if (statusEl) { statusEl.textContent = ' ' + mensagem; statusEl.className = ''; }
+    if (input && input.focus) input.focus();
+    return false;
+  }
+  function esc(v) { var d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML; }
+  function dataBR(d) { if (!d) return ''; var p = String(d).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : d; }
+  function valorBR(v) { return F ? F.formatarReais(v) : 'R$ ' + parseFloat(v).toFixed(2); }
+  function copiarPix(texto) {
+    var botao = document.getElementById('copiar-pix');
+    if (F) { F.copiarTexto(texto, botao); return; }
+    if (navigator.clipboard) navigator.clipboard.writeText(texto).then(function () {
+      botao.textContent = 'Copiado!';
+      setTimeout(function () { botao.textContent = 'Copiar Pix Copia e Cola'; }, 2500);
+    });
+  }
+  function carregarPagamentos() {
+    fetch(API + '/api/pagamentos').then(function (r) { return r.json(); }).then(function (dados) {
+      var ul = document.getElementById('pagamentos');
+      if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhuma cobrança ainda.</li>'; return; }
+      ul.innerHTML = dados.map(function (p) {
+        var btn = p.status === 'pago' ? 'Pago' : '<button class="pagar" data-id="' + p.id + '">Confirmar recebimento</button>';
+        var asaas = '';
+        var txid = p.txid ? ' · txid ' + esc(p.txid) + ' <button class="ver-pix" data-id="' + p.id + '">Ver Pix</button>' : '';
+        var comp = p.comprovante_hash ? ' · Comprovante: ' + esc(String(p.comprovante_hash).slice(0, 12)) + '...' : ' <input type="file" class="comp" data-id="' + p.id + '">';
+        var recibo = p.status === 'pago' ? ' <a href="' + API + '/api/pagamentos/' + p.id + '/recibo.pdf">Baixar recibo</a>' : '';
+        var wa = '';
+        var lembretes = '';
+        if (p.status !== 'pago') {
+          // O link do inquilino leva token: é gerado no clique, nunca
+          // montado só com o ID do contrato.
+          var temWhats = F ? !!F.linkWhatsApp(p.telefone_inquilino, 'oi') : !!p.telefone_inquilino;
+          if (temWhats) {
+            var dadosWa = ' data-contrato="' + esc(p.contrato_id) + '" data-telefone="' + esc(p.telefone_inquilino) + '"';
+            var msgCobranca = 'Olá! Cobrança do aluguel: ' + valorBR(p.valor) + ', vencimento ' + dataBR(p.vencimento) + '.';
+            wa = ' <button type="button" class="btn-whatsapp cobrar-wa"' + dadosWa +
+              ' data-msg="' + esc(msgCobranca) + '">Cobrar no WhatsApp</button>';
+            var baseMsg = 'Olá! Lembrete do aluguel: ' + valorBR(p.valor) + ', vencimento ' + dataBR(p.vencimento) + '.';
+            var vencida = new Date(p.vencimento + 'T00:00:00') < new Date(new Date().toDateString());
+            var btnLembrete = function (rotulo, texto) {
+              return '<button type="button" class="cobrar-wa"' + dadosWa +
+                ' data-msg="' + esc(texto) + '">' + rotulo + '</button>';
+            };
+            lembretes = '<br>Lembretes: ' +
+              btnLembrete('Lembrar 3 dias antes', 'Olá! Faltam 3 dias para o vencimento do aluguel. ' + baseMsg) + ' · ' +
+              btnLembrete('Lembrar no dia', 'Olá! Hoje vence o aluguel. ' + baseMsg) +
+              (vencida ? ' · ' + btnLembrete('Lembrar atraso', 'Olá! O aluguel venceu em ' + dataBR(p.vencimento) + ' e ainda está em aberto. ' + baseMsg) : '');
+          } else {
+            wa = ' <span class="sem-whatsapp" title="Cadastre o WhatsApp do inquilino para cobrar por aqui">Sem WhatsApp do inquilino</span>';
+          }
+        }
+        return '<li>' + valorBR(p.valor) + ' · venc. ' + dataBR(p.vencimento) + ' · ' + esc(p.meio || '-') + ' · ' + esc(p.status) + asaas + txid + comp + ' ' + btn + wa + recibo + lembretes + '</li>';
+      }).join('');
+      ul.querySelectorAll('button.pagar').forEach(function (b) {
+        b.addEventListener('click', function () {
+          fetch(API + '/api/pagamentos/' + b.dataset.id + '/pagar', { method: 'POST' }).then(function () { carregarPagamentos(); carregarTimeline(); });
+        });
+      });
+      ul.querySelectorAll('button.ver-pix').forEach(function (b) {
+        b.addEventListener('click', function () {
+          fetch(API + '/api/pagamentos/' + b.dataset.id + '/pix').then(function (r) { return r.json(); }).then(function (j) {
+            var box = document.getElementById('pix-box');
+            box.style.display = 'block';
+            var atualizado = (j.dias_atraso > 0)
+              ? ' Principal R$ ' + parseFloat(j.valor_original).toFixed(2) + ' + Multa R$ ' + parseFloat(j.multa || 0).toFixed(2) + ' + Juros R$ ' + parseFloat(j.juros || 0).toFixed(2) + ' por ' + j.dias_atraso + ' dia(s) de atraso = Total R$ ' + parseFloat(j.valor_atualizado).toFixed(2) + '.'
+              : '';
+            box.textContent = 'Pix Copia e Cola (txid ' + j.txid + '): ' + j.copia_e_cola + atualizado;
+            document.getElementById('pix-qr').style.display = 'block';
+            document.getElementById('pix-img').src = API + '/api/pagamentos/' + b.dataset.id + '/pix/qr.png';
+            document.getElementById('copiar-pix').onclick = function () { copiarPix(j.copia_e_cola); };
+          });
+        });
+      });
+      ul.querySelectorAll('input.comp').forEach(function (inp) {
+        inp.addEventListener('change', function () {
+          var fd = new FormData();
+          fd.append('comprovante', inp.files[0]);
+          fetch(API + '/api/pagamentos/' + inp.dataset.id + '/comprovante', { method: 'POST', body: fd }).then(function () { carregarPagamentos(); carregarTimeline(); });
+        });
+      });
+    });
+  }
+  function carregarTimeline() {
+    fetch(API + '/api/timeline').then(function (r) { return r.json(); }).then(function (dados) {
+      var ul = document.getElementById('timeline');
+      if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nada registrado ainda.</li>'; return; }
+      ul.innerHTML = dados.map(function (e) { return '<li>' + e.tipo + ' — ' + e.descricao + '</li>'; }).join('');
+    });
+  }
+  fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
+    var sel = document.getElementById('contrato');
+    if (!Array.isArray(dados) || !dados.length) { sel.innerHTML = '<option value="">Nenhum contrato cadastrado ainda</option>'; return; }
+    sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
+      return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+    }).join('');
+  }).catch(function () {
+    document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';
+  });
+  document.getElementById('gerar-mensais').addEventListener('click', function () {
+    fetch(API + '/api/pagamentos/gerar-mensais', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+      document.getElementById('mensais-status').textContent = ' ' + (j.total || 0) + ' cobrança(s) do próximo mês criada(s).';
+      carregarPagamentos(); carregarTimeline();
+    }).catch(function () {
+      document.getElementById('mensais-status').textContent = ' Não foi possível gerar as cobranças agora.';
+    });
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('button.cobrar-wa');
+    if (!b || !F) return;
+    F.abrirCobrancaWhatsApp(b.dataset.telefone, b.dataset.contrato, b.dataset.msg, b);
+  });
+  carregarPagamentos();
+  carregarTimeline();
+
+  document.getElementById('form-pagamento').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var statusEl = document.getElementById('status');
+    var valorEl = document.getElementById('valor');
+    var valorCobranca = parseValorLocal(valorEl.value);
+    if (isNaN(valorCobranca) || valorCobranca <= 0) return erroCampo(valorEl, 'Valor da cobrança inválido. Digite um valor maior que zero, ex.: 1.500,00.', statusEl);
+    var dados = {
+      contrato_id: document.getElementById('contrato').value,
+      vencimento: document.getElementById('vencimento').value,
+      valor: valorCobranca,
+      meio: document.getElementById('meio').value
+    };
+    fetch(API + '/api/pagamentos', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados)
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      var box = document.getElementById('pix-box');
+      if (res.j.pix_direto) {
+        box.style.display = 'block';
+        box.textContent = 'Pix Copia e Cola (txid ' + res.j.pix_direto.txid + '): ' + res.j.pix_direto.copia_e_cola;
+        document.getElementById('pix-qr').style.display = 'block';
+        document.getElementById('pix-img').src = API + '/api/pagamentos/' + res.j.id + '/pix/qr.png';
+        document.getElementById('copiar-pix').onclick = function () { copiarPix(res.j.pix_direto.copia_e_cola); };
+        statusEl.textContent = ' Pix direto gerado para o proprietário.';
+      } else {
+        var link = res.j.asaas && res.j.asaas.invoiceUrl ? ' Link da cobrança: ' + res.j.asaas.invoiceUrl : '';
+        statusEl.textContent = ' Cobrança criada.' + (res.j.asaas ? ' Link de pagamento gerado.' : ' Sem chave Pix do proprietário cadastrada.') + link;
+      }
+      statusEl.className = 'ok';
+      carregarPagamentos(); carregarTimeline();
+    }).catch(function (err) {
+      statusEl.textContent = ' Não gravou: ' + err.message;
+    });
+  });
+</script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+</body>
+</html>

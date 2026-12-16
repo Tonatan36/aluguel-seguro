@@ -208,3 +208,15 @@ create table if not exists aceites_contrato (
 create index if not exists idx_lembretes_proprietario on lembretes_cobranca(proprietario_id, status, criado_em desc);
 create index if not exists idx_lembretes_contrato on lembretes_cobranca(contrato_id);
 create index if not exists idx_aceites_contrato on aceites_contrato(contrato_id);
+
+-- Token do link do inquilino (migração 009): hash, expiração e revogação.
+create table if not exists tokens_link_inquilino (
+  id uuid primary key default gen_random_uuid(),
+  contrato_id uuid not null references contratos(id) on delete cascade,
+  token_hash text not null unique,
+  expira_em timestamptz not null,
+  revogado_em timestamptz,
+  criado_em timestamptz not null default now()
+);
+create index if not exists idx_tokens_link_contrato
+  on tokens_link_inquilino(contrato_id, revogado_em, expira_em);

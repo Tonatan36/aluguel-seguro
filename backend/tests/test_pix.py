@@ -73,7 +73,7 @@ def _parse_tlv(payload):
 
 def test_estrutura_brcode_assinatura_49():
     payload = gerar_copia_e_cola(
-        "(83) 90000-0000", "Ewerton Natan dos Santos Silva",
+        "(83) 90000-0000", "Maria Silva Santos Oliveira",
         "João Pessoa", 49, "ASSINABC123")
     campos = _parse_tlv(payload)
     assert campos["00"] == "01" and campos["01"] == "11"
@@ -82,7 +82,7 @@ def test_estrutura_brcode_assinatura_49():
     assert conta["01"] == "+5583900000000"  # telefone vira +55...
     assert campos["53"] == "986" and campos["54"] == "49.00"
     assert campos["58"] == "BR"
-    assert campos["59"] == "EWERTON NATAN DOS SANTOS"  # sem acento, até 25
+    assert campos["59"] == "MARIA SILVA SANTOS OLIVEI"  # sem acento, até 25
     assert campos["60"] == "JOAO PESSOA"  # até 15
     assert _parse_tlv(campos["62"])["05"] == "ASSINABC123"
     assert campos["63"] == crc16(payload[:-4]) == _crc16_independente(payload[:-4])

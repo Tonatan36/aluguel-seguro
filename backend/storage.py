@@ -8,8 +8,8 @@ Desenho de segurança:
 - Sem R2 configurado: salva em ``backend/uploads/`` (disco local).
   Atenção: no Render o disco é efêmero — redeploy/reinício pode apagar
   os arquivos. Por isso o R2 existe como opção futura, mas ele NÃO
-  está ativado e esta tarefa não ativa: ativar exige decisão do
-  Ewerton (conta Cloudflare, bucket privado e token), sem pressa.
+  está ativado: ativar exige decisão
+  do operador do serviço (conta Cloudflare, bucket privado e token).
 - Com R2 configurado (bucket PRIVADO, sem acesso público): o objeto é
   gravado sem ACL pública e a rota de download, depois de conferir a
   permissão, redireciona para uma URL assinada temporária

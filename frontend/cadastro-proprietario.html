@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Meus dados</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1 { font-size: 1.3rem; }
+  .aviso { background: #eef4ff; border: 1px solid #9db8e8; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: .95rem; }
+  input { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  button { margin-top: 1.5rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
+  ul { padding-left: 1.2rem; }
+  li { margin-bottom: .5rem; }
+  nav { margin-top: 2rem; font-size: .95rem; }
+  .ok { color: #177245; font-weight: 600; }
+  .campo-status { display: block; font-size: .85rem; color: #555; margin-top: .3rem; min-height: 1em; }
+  input[aria-invalid="true"] { border-color: #c0392b; outline-color: #c0392b; }
+</style>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+<script src="/layout.js" defer></script>
+</head>
+<body>
+<div data-layout-header></div>
+
+<main>
+
+<h1>Meus dados</h1>
+<p class="aviso">É com o <strong>e-mail + senha</strong> deste cadastro que o proprietário entra no app. Com a chave Pix, o dinheiro do aluguel cai direto na conta dele, sem taxa.</p>
+
+<form id="form-proprietario">
+  <label for="nome">Nome *</label>
+  <input id="nome" required>
+  <label for="email">E-mail * (é o login da conta)</label>
+  <input id="email" type="email" required autocomplete="email">
+  <label for="senha">Senha da conta *</label>
+  <input id="senha" type="password" minlength="6" autocomplete="new-password" placeholder="6 ou mais caracteres">
+  <label for="senha-confirmacao">Confirmar a senha *</label>
+  <input id="senha-confirmacao" type="password" minlength="6" autocomplete="new-password" placeholder="Repita a senha">
+  <p class="aviso">Preencha a senha para criar o acesso ou trocar a senha. Se o proprietário já tem senha e você só está corrigindo outro dado, deixe os dois campos de senha em branco.</p>
+  <label for="telefone">Telefone (WhatsApp)</label>
+  <input id="telefone" data-mascara="whatsapp" placeholder="(83) 99999-9999" autocomplete="tel">
+  <label for="cpf">CPF/CNPJ</label>
+  <input id="cpf" data-mascara="cpf-cnpj" placeholder="000.000.000-00 ou 00.000.000/0000-00">
+  <label for="rg">RG</label>
+  <input id="rg">
+  <label for="estado">Estado civil</label>
+  <input id="estado" placeholder="solteiro(a), casado(a)...">
+  <label for="profissao">Profissão</label>
+  <input id="profissao">
+  <label for="cep">CEP (preenche o endereço e a cidade)</label>
+  <input id="cep" data-mascara="cep" data-viacep-endereco="endereco" data-viacep-cidade="cidade" data-viacep-status="cep-status" placeholder="00000-000" autocomplete="postal-code">
+  <span class="campo-status" id="cep-status" role="status"></span>
+  <label for="endereco">Endereço</label>
+  <input id="endereco" placeholder="Rua, número, complemento">
+  <label for="chave">Chave Pix * (CPF, e-mail, telefone ou aleatória)</label>
+  <input id="chave" required>
+  <label for="cidade">Cidade *</label>
+  <input id="cidade" value="João Pessoa" required>
+  <button type="submit">Salvar proprietário</button>
+  <span id="status" role="status"></span>
+</form>
+
+<h2>Proprietários</h2>
+<ul id="proprietarios"><li>Carregando...</li></ul>
+<nav><a href="/">← Painel</a> · <a href="/cadastro-imovel.html">Cadastro de imóvel →</a></nav>
+
+<section class="secao">
+  <h2>Senha da minha conta</h2>
+  <p>Troque a senha que você usa para entrar no app.</p>
+  <div class="linha-campos">
+    <input type="password" id="senha-atual" placeholder="Senha atual" autocomplete="current-password">
+    <input type="password" id="senha-nova" placeholder="Nova senha (6 ou mais letras/números)" autocomplete="new-password">
+    <button type="button" id="btn-senha">Trocar senha</button>
+  </div>
+  <span id="senha-status" role="status"></span>
+</section>
+
+<section class="secao">
+  <h2>Relatório e cópia dos dados</h2>
+  <p>O relatório mostra quanto você recebeu no ano, mês a mês e por inquilino. Ajuda na hora de declarar o aluguel no Imposto de Renda. A cópia guarda todos os seus dados num arquivo, para você não perder nada.</p>
+  <p><button type="button" id="btn-relatorio">Baixar relatório do ano</button>
+  <button type="button" id="btn-backup" class="secundario">Baixar cópia dos meus dados</button>
+  <span id="export-status" role="status"></span></p>
+</section>
+</main>
+
+<script src="/formularios.js"></script>
+<script>
+  var API = ''; // mesma origem: funciona local e no deploy
+
+  var F = window.Formularios || null;
+  function parseValorLocal(v) {
+    if (F) return F.parseValor(v);
+    var t = String(v || '').trim();
+    return t.indexOf(',') >= 0 ? parseFloat(t.replace(/\./g, '').replace(',', '.')) : parseFloat(t);
+  }
+  function erroCampo(input, mensagem, statusEl) {
+    if (F) return F.erroNoCampo(input, mensagem, statusEl);
+    if (statusEl) { statusEl.textContent = ' ' + mensagem; statusEl.className = ''; }
+    if (input && input.focus) input.focus();
+    return false;
+  }
+  function cepIncompleto(id) {
+    var v = document.getElementById(id).value.trim();
+    return v !== '' && v.replace(/\D/g, '').length !== 8;
+  }
+  function carregar() {
+    fetch(API + '/api/proprietarios').then(function (r) { return r.json(); }).then(function (dados) {
+      var ul = document.getElementById('proprietarios');
+      var esc = function (v) { var d = document.createElement('div'); d.textContent = v || ''; return d.innerHTML; };
+      ul.innerHTML = Array.isArray(dados) && dados.length
+        ? dados.map(function (p) { return '<li>' + esc(p.nome) + ' · ' + esc(p.email) + ' · Pix: ' + esc(p.chave_pix || 'sem chave') + (p.tem_senha ? ' · senha definida' : ' · sem senha (não entra com e-mail)') + '</li>'; }).join('')
+        : '<li>Nenhum proprietário ainda.</li>';
+    });
+  }
+  carregar();
+  document.getElementById('form-proprietario').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var statusEl = document.getElementById('status');
+    var senha = document.getElementById('senha').value;
+    var confirmacao = document.getElementById('senha-confirmacao').value;
+    if ((senha || confirmacao) && senha.length < 6) { statusEl.textContent = ' A senha precisa de 6 ou mais caracteres.'; statusEl.className = ''; return; }
+    if (senha !== confirmacao) { statusEl.textContent = ' As senhas não conferem. Digite a mesma senha nos dois campos.'; statusEl.className = ''; return; }
+    var telefoneEl = document.getElementById('telefone');
+    var cpfEl = document.getElementById('cpf');
+    if (F && telefoneEl.value.trim() && !F.validarWhatsApp(telefoneEl.value)) return erroCampo(telefoneEl, 'Telefone/WhatsApp inválido. Use DDD + número, ex.: (83) 99999-9999.', statusEl);
+    if (F && cpfEl.value.trim() && !F.validarCpfCnpj(cpfEl.value)) return erroCampo(cpfEl, 'CPF/CNPJ inválido. Confira os dígitos.', statusEl);
+    if (cepIncompleto('cep')) return erroCampo(document.getElementById('cep'), 'CEP incompleto. Complete os 8 dígitos ou apague o CEP.', statusEl);
+    fetch(API + '/api/proprietarios', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nome: document.getElementById('nome').value,
+        email: document.getElementById('email').value,
+        telefone: document.getElementById('telefone').value,
+        cpf_cnpj: document.getElementById('cpf').value,
+        rg: document.getElementById('rg').value,
+        estado_civil: document.getElementById('estado').value,
+        profissao: document.getElementById('profissao').value,
+        endereco: document.getElementById('endereco').value,
+        chave_pix: document.getElementById('chave').value,
+        cidade: document.getElementById('cidade').value,
+        senha: document.getElementById('senha').value,
+        senha_confirmacao: document.getElementById('senha-confirmacao').value
+      })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      statusEl.textContent = ' ' + (res.j.mensagem || 'Proprietário salvo com sucesso.');
+      document.getElementById('senha').value = '';
+      document.getElementById('senha-confirmacao').value = '';
+      statusEl.className = 'ok';
+      carregar();
+    }).catch(function (err) { statusEl.textContent = ' Não gravou: ' + err.message; });
+  });
+
+  // Movidos do painel: trocar a senha da conta, relatório do ano e cópia dos dados.
+  document.getElementById('btn-senha').addEventListener('click', function () {
+    var atual = document.getElementById('senha-atual').value;
+    var nova = document.getElementById('senha-nova').value;
+    fetch(API + '/api/me/senha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ senha_atual: atual, senha_nova: nova }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { document.getElementById('senha-status').textContent = j.ok ? ' Senha trocada.' : ' Erro: ' + (j.erro || ''); });
+  });
+  document.getElementById('btn-relatorio').addEventListener('click', function () {
+    var ano = new Date().getFullYear();
+    fetch(API + '/api/relatorio-anual?ano=' + ano).then(function (r) { return r.json(); }).then(function (d) {
+      var linhas = [['ano', 'mes', 'inquilino', 'total_recebido']];
+      (d.por_mes || []).forEach(function (m) { linhas.push([ano, m.mes, '', Number(m.total).toFixed(2)]); });
+      (d.por_inquilino || []).forEach(function (i) { linhas.push([ano, '', i.inquilino, Number(i.total).toFixed(2)]); });
+      linhas.push([ano, '', 'TOTAL', Number(d.total_recebido).toFixed(2)]);
+      var csv = linhas.map(function (l) { return l.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(';'); }).join('\n');
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'relatorio-anual-' + ano + '.csv';
+      a.click();
+      document.getElementById('export-status').textContent = ' Relatório de ' + ano + ' baixado.';
+    });
+  });
+  document.getElementById('btn-backup').addEventListener('click', function () {
+    fetch(API + '/api/backup').then(function (r) { return r.json(); }).then(function (d) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
+      a.download = 'copia-dados-aluguel-seguro.json';
+      a.click();
+      document.getElementById('export-status').textContent = ' Cópia dos dados baixada.';
+    });
+  });
+</script>
+<div data-layout-footer></div>
+</body>
+</html>

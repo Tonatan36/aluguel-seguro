@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Cadastro de Contrato</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1 { font-size: 1.4rem; }
+  .aviso { background: #eef4ff; border: 1px solid #9db8e8; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: .95rem; }
+  input, select { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  .linha { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  button { margin-top: 1.5rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
+  nav { margin-top: 2rem; font-size: .95rem; }
+  .ok { color: #177245; font-weight: 600; }
+  .campo-status { display: block; font-size: .85rem; color: #555; margin-top: .3rem; min-height: 1em; }
+  input[aria-invalid="true"] { border-color: #c0392b; outline-color: #c0392b; }
+</style>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu" aria-label="Menu principal"><a href="/">Painel</a><a class="menu-destaque" href="/novo-aluguel.html">+ Novo aluguel</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><details class="menu-mais"><summary>Mais &#9662;</summary><div class="menu-mais-lista"><a href="/cadastro-imovel.html">Cadastrar imóvel</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/analise-inquilino.html">Análise do inquilino</a><a href="/historico-inquilino.html">Histórico do inquilino</a><a href="/cadastro-contrato.html">Novo contrato</a><a href="/cadastro-proprietario.html">Meus dados</a><a href="/vistoria.html">Vistoria com fotos</a><a href="/assinatura.html">Minha assinatura</a></div></details></nav></header>
+
+<h1>Novo contrato</h1>
+<p class="aviso" id="aviso">Seus dados ficam salvos com segurança.
+Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois.</p>
+
+<form id="form-contrato">
+  <label for="proprietario">Proprietário *</label>
+  <select id="proprietario" required><option value="">Carregando...</option></select>
+
+  <label for="imovel">Imóvel *</label>
+  <select id="imovel" required><option value="">Carregando...</option></select>
+
+  <label for="inquilino">Inquilino *</label>
+  <select id="inquilino" required><option value="">Carregando...</option></select>
+
+  <label for="valor">Valor mensal (R$) *</label>
+  <input id="valor" type="text" data-mascara="moeda" placeholder="0,00" required>
+
+  <div class="linha">
+    <div>
+      <label for="inicio">Início *</label>
+      <input id="inicio" type="date" required>
+    </div>
+    <div>
+      <label for="fim">Fim *</label>
+      <input id="fim" type="date" required>
+    </div>
+  </div>
+
+  <div class="linha">
+    <div>
+      <label for="multa">Multa (% em caso de rescisão)</label>
+      <input id="multa" type="number" min="0" step="0.01" placeholder="Ex.: 10">
+    </div>
+    <div>
+      <label for="multa-atraso">Multa por atraso (% ao mês)</label>
+      <input id="multa-atraso" type="number" min="0" step="0.01" placeholder="Ex.: 2">
+    </div>
+  </div>
+  <div class="linha">
+    <div>
+      <label for="dia">Dia do vencimento</label>
+      <input id="dia" type="number" min="1" max="31" value="10">
+    </div>
+    <div>
+      <label for="indice">Índice de reajuste anual</label>
+      <select id="indice"><option value="IPCA">IPCA</option><option value="IGP-M">IGP-M</option></select>
+    </div>
+  </div>
+  <label for="reajuste">Regra de reajuste</label>
+  <input id="reajuste" placeholder="Ex.: IPCA anual">
+  <label for="despesas">Despesas (quem paga o quê)</label>
+  <input id="despesas" placeholder="Ex.: IPTU e condomínio ordinário com o inquilino; extraordinário com o proprietário">
+  <label for="fiador-nome">Fiador — nome (se houver)</label>
+  <input id="fiador-nome">
+  <div class="linha">
+    <div><label for="fiador-cpf">Fiador — CPF</label><input id="fiador-cpf" data-mascara="cpf" placeholder="000.000.000-00"></div>
+    <div><label for="fiador-rg">Fiador — RG</label><input id="fiador-rg"></div>
+  </div>
+
+  <button type="submit">Salvar contrato</button>
+  <span id="status" role="status"></span>
+</form>
+
+<nav><a href="/">← Voltar para cadastro de imóvel</a> · <a href="/cadastro-inquilino.html">Cadastro de inquilino →</a></nav>
+
+<script src="/formularios.js"></script>
+<script>
+  var API = ''; // mesma origem: funciona local e no deploy
+
+  var F = window.Formularios || null;
+  function parseValorLocal(v) {
+    if (F) return F.parseValor(v);
+    var t = String(v || '').trim();
+    return t.indexOf(',') >= 0 ? parseFloat(t.replace(/\./g, '').replace(',', '.')) : parseFloat(t);
+  }
+  function erroCampo(input, mensagem, statusEl) {
+    if (F) return F.erroNoCampo(input, mensagem, statusEl);
+    if (statusEl) { statusEl.textContent = ' ' + mensagem; statusEl.className = ''; }
+    if (input && input.focus) input.focus();
+    return false;
+  }
+  function cepIncompleto(id) {
+    var v = document.getElementById(id).value.trim();
+    return v !== '' && v.replace(/\D/g, '').length !== 8;
+  }
+  function carregar(url, selId, rotulo) {
+    return fetch(API + url).then(function (r) { return r.json(); }).then(function (dados) {
+      var sel = document.getElementById(selId);
+      if (!Array.isArray(dados) || !dados.length) {
+        sel.innerHTML = '<option value="">Nenhum ' + rotulo + ' cadastrado ainda</option>';
+        return;
+      }
+      sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (d) {
+        var texto = d.nome || d.endereco || d.id;
+        return '<option value="' + d.id + '">' + texto + '</option>';
+      }).join('');
+    });
+  }
+  Promise.all([
+    carregar('/api/proprietarios', 'proprietario', 'proprietário'),
+    carregar('/api/imoveis', 'imovel', 'imóvel'),
+    carregar('/api/inquilinos', 'inquilino', 'inquilino')
+  ]).catch(function () {
+    document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';
+  });
+
+  document.getElementById('form-contrato').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var statusEl = document.getElementById('status');
+    var valorEl = document.getElementById('valor');
+    var valorMensal = parseValorLocal(valorEl.value);
+    var fiadorCpfEl = document.getElementById('fiador-cpf');
+    var inicio = document.getElementById('inicio').value;
+    var fim = document.getElementById('fim').value;
+    var dia = parseInt(document.getElementById('dia').value, 10);
+    var multa = document.getElementById('multa').value;
+    var multaAtraso = document.getElementById('multa-atraso').value;
+    if (isNaN(valorMensal) || valorMensal <= 0) return erroCampo(valorEl, 'Valor mensal inválido. Digite um valor maior que zero, ex.: 1.500,00.', statusEl);
+    if (F && fiadorCpfEl.value.trim() && !F.validarCPF(fiadorCpfEl.value)) return erroCampo(fiadorCpfEl, 'CPF do fiador inválido. Confira os dígitos.', statusEl);
+    if (inicio && fim && fim < inicio) return erroCampo(document.getElementById('fim'), 'A data de fim precisa ser depois da data de início.', statusEl);
+    if (document.getElementById('dia').value && (isNaN(dia) || dia < 1 || dia > 31)) return erroCampo(document.getElementById('dia'), 'Dia do vencimento precisa ser de 1 a 31.', statusEl);
+    if ((multa && (isNaN(parseFloat(multa)) || parseFloat(multa) < 0)) || (multaAtraso && (isNaN(parseFloat(multaAtraso)) || parseFloat(multaAtraso) < 0))) return erroCampo(document.getElementById(multa && parseFloat(multa) < 0 ? 'multa' : 'multa-atraso'), 'Multa inválida. Use um percentual maior ou igual a zero.', statusEl);
+    var dados = {
+      proprietario_id: document.getElementById('proprietario').value,
+      imovel_id: document.getElementById('imovel').value,
+      inquilino_id: document.getElementById('inquilino').value,
+      valor: valorMensal,
+      inicio: document.getElementById('inicio').value,
+      fim: document.getElementById('fim').value,
+      multa_pct: parseFloat(document.getElementById('multa').value) || null,
+      multa_atraso_pct: parseFloat(document.getElementById('multa-atraso').value) || 2,
+      dia_vencimento: parseInt(document.getElementById('dia').value) || 10,
+      indice_reajuste: document.getElementById('indice').value,
+      despesas: document.getElementById('despesas').value.trim(),
+      fiador_nome: document.getElementById('fiador-nome').value.trim(),
+      fiador_cpf: document.getElementById('fiador-cpf').value.trim(),
+      fiador_rg: document.getElementById('fiador-rg').value.trim(),
+      reajuste_regra: document.getElementById('reajuste').value.trim()
+    };
+    fetch(API + '/api/contratos', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados)
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      statusEl.textContent = ' Salvo como rascunho.';
+      statusEl.className = 'ok';
+      document.getElementById('form-contrato').reset();
+    }).catch(function (err) {
+      statusEl.textContent = ' Não gravou: ' + err.message;
+    });
+  });
+</script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+</body>
+</html>

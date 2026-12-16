@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Histórico do inquilino</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu" aria-label="Menu principal"><a href="/">Painel</a><a class="menu-destaque" href="/novo-aluguel.html">+ Novo aluguel</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><details class="menu-mais"><summary>Mais &#9662;</summary><div class="menu-mais-lista"><a href="/cadastro-imovel.html">Cadastrar imóvel</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/analise-inquilino.html">Análise do inquilino</a><a href="/historico-inquilino.html">Histórico do inquilino</a><a href="/cadastro-contrato.html">Novo contrato</a><a href="/cadastro-proprietario.html">Meus dados</a><a href="/vistoria.html">Vistoria com fotos</a><a href="/assinatura.html">Minha assinatura</a></div></details></nav></header>
+<main>
+<h1>Histórico do inquilino</h1>
+<p class="aviso">Só você, proprietário, vê esta tela. Mostra apenas o que está registrado no app: pagamentos em dia ou atrasados, pedidos de manutenção e a decisão da análise.</p>
+<div id="conteudo"><p>Carregando...</p></div>
+</main>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+<script>
+var API = '';
+function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function brl(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+function dataBR(d) { if (!d) return '—'; var p = String(d).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : d; }
+var id = new URLSearchParams(location.search).get('inquilino');
+var el = document.getElementById('conteudo');
+if (!id) {
+  fetch(API + '/api/inquilinos').then(function (r) { return r.json(); }).then(function (dados) {
+    if (!Array.isArray(dados) || !dados.length) { el.innerHTML = '<p>Nenhum inquilino ainda. Cadastre em Novo aluguel.</p>'; return; }
+    el.innerHTML = '<h2>Escolha o inquilino</h2><ul>' + dados.map(function (i) {
+      return '<li><a href="/historico-inquilino.html?inquilino=' + i.id + '">' + esc(i.nome) + '</a></li>';
+    }).join('') + '</ul>';
+  }).catch(function () { el.textContent = 'Não foi possível conectar. Tente novamente em instantes.'; });
+} else {
+  fetch(API + '/api/inquilinos/' + id + '/historico').then(function (r) {
+    return r.json().then(function (j) { return { ok: r.ok, j: j }; });
+  }).then(function (res) {
+    if (!res.ok) { el.textContent = res.j.erro || 'Não foi possível abrir o histórico.'; return; }
+    var d = res.j, r = d.resumo || {}, m = d.manutencao_resumo || {};
+    var html = '<h2>' + esc(d.inquilino.nome) + '</h2>' +
+      '<div class="cards cards-principais">' +
+      '<div class="card destaque-verde"><span class="rotulo">Pagos em dia</span><b>' + r.pagos_em_dia + ' de ' + r.pagos + (r.percentual_em_dia == null ? '' : ' (' + r.percentual_em_dia + '%)') + '</b></div>' +
+      '<div class="card destaque-laranja"><span class="rotulo">Pagos atrasados</span><b>' + r.pagos_atrasados + '</b></div>' +
+      '<div class="card"><span class="rotulo">Vencidos em aberto</span><b>' + r.vencidos_em_aberto + '</b></div></div>' +
+      '<p>Recebido no total: <b>' + brl(r.total_recebido) + '</b> · Em aberto: <b>' + brl(r.total_em_aberto) + '</b> · A vencer: <b>' + r.a_vencer + '</b></p>' +
+      '<p>Atraso médio quando atrasou: <b>' + r.media_dias_atraso + ' dia(s)</b> · Maior atraso: <b>' + r.maior_atraso_dias + ' dia(s)</b></p>' +
+      '<h2>Pagamentos</h2>';
+    html += d.pagamentos.length ? '<ul>' + d.pagamentos.map(function (p) {
+      var marca = p.status === 'pago' ? (p.em_dia ? '✅ em dia' : '⚠️ pago com ' + p.dias_atraso + ' dia(s) de atraso')
+        : (p.dias_atraso > 0 ? '🔴 vencido há ' + p.dias_atraso + ' dia(s)' : '🟡 a vencer');
+      return '<li>' + brl(p.valor) + ' · venc. ' + dataBR(p.vencimento) + ' · ' + esc(p.status) + ' · ' + marca + '</li>';
+    }).join('') + '</ul>' : '<p>Nenhuma cobrança registrada.</p>';
+    html += '<h2>Pedidos de manutenção</h2><p>Total: ' + m.total + ' · Abertos: ' + m.aberto + ' · Em andamento: ' + m.em_andamento + ' · Resolvidos: ' + m.resolvido + '</p>';
+    html += d.manutencoes.length ? '<ul>' + d.manutencoes.map(function (x) {
+      return '<li>' + esc(x.titulo) + ' · ' + esc(x.status) + ' · ' + dataBR(x.criado_em) + '</li>';
+    }).join('') + '</ul>' : '<p>Nenhum pedido registrado.</p>';
+    html += '<h2>Decisão da análise</h2>';
+    html += d.analises.length ? '<ul>' + d.analises.map(function (a) {
+      return '<li>' + esc(a.decisao || 'ainda não registrada') + ' · consulta: ' + esc(a.consulta_resultado || 'não consultado') + ' · ' + dataBR(a.decisao_em) + '</li>';
+    }).join('') + '</ul>' : '<p>Nenhuma análise registrada.</p>';
+    html += '<p><a href="/historico-inquilino.html">← Ver outro inquilino</a></p>';
+    el.innerHTML = html;
+  }).catch(function () { el.textContent = 'Não foi possível conectar. Tente novamente em instantes.'; });
+}
+</script>
+</body>
+</html>

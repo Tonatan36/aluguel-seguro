@@ -1,6 +1,6 @@
 """Planos e assinatura do proprietário — lógica pura, sem banco.
 
-Planos aprovados por Ewerton em 15/12/2026 (sem plano grátis permanente):
+Planos vigentes (sem plano grátis permanente):
 - Essencial: R$ 39,90/mês, até 3 imóveis.
 - Profissional: R$ 69/mês, até 10 imóveis.
 - Premium: R$ 119/mês, até 20 imóveis.

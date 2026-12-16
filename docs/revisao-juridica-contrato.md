@@ -115,7 +115,7 @@
       nome/RG/CPF do fiador na Cláusula 1.
 - [ ] Troca/reforço de garantia se o fiador sair ou a caução for usada
       para cobrir débito. (Seguro fiança está fora do produto por
-      decisão do Ewerton — não incluir.)
+      decisão de produto — não incluir.)
 
 ### Cláusula 7 — Multas e rescisão
 - [ ] **Inconsistência conhecida para corrigir com o advogado**: o

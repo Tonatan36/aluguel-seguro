@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Cadastro de Inquilino</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 640px; padding: 0 1rem; color: #1f2430; }
+  h1 { font-size: 1.4rem; }
+  .aviso { background: #eef4ff; border: 1px solid #9db8e8; border-radius: 8px; padding: .75rem 1rem; font-size: .9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: .95rem; }
+  input, select, textarea { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #b8bec9; border-radius: 6px; font-size: 1rem; }
+  .linha { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  button { margin-top: 1.5rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
+  nav { margin-top: 2rem; font-size: .95rem; }
+  .ok { color: #177245; font-weight: 600; }
+  .campo-status { display: block; font-size: .85rem; color: #555; margin-top: .3rem; min-height: 1em; }
+  input[aria-invalid="true"] { border-color: #c0392b; outline-color: #c0392b; }
+</style>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu" aria-label="Menu principal"><a href="/">Painel</a><a class="menu-destaque" href="/novo-aluguel.html">+ Novo aluguel</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><details class="menu-mais"><summary>Mais &#9662;</summary><div class="menu-mais-lista"><a href="/cadastro-imovel.html">Cadastrar imóvel</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/analise-inquilino.html">Análise do inquilino</a><a href="/historico-inquilino.html">Histórico do inquilino</a><a href="/cadastro-contrato.html">Novo contrato</a><a href="/cadastro-proprietario.html">Meus dados</a><a href="/vistoria.html">Vistoria com fotos</a><a href="/assinatura.html">Minha assinatura</a></div></details></nav></header>
+
+<h1>Cadastrar inquilino</h1>
+<p class="aviso" id="aviso">Seus dados ficam salvos com segurança.</p>
+
+<form id="form-inquilino">
+  <label for="nome">Nome completo *</label>
+  <input id="nome" name="nome" required placeholder="Nome do inquilino">
+
+  <div class="linha">
+    <div>
+      <label for="email">E-mail</label>
+      <input id="email" name="email" type="email">
+    </div>
+    <div>
+      <label for="telefone">Telefone (WhatsApp)</label>
+      <input id="telefone" name="telefone" data-mascara="whatsapp" placeholder="(83) 99999-9999" autocomplete="tel">
+    </div>
+  </div>
+
+  <div class="linha">
+    <div>
+      <label for="cpf">CPF</label>
+      <input id="cpf" name="cpf" data-mascara="cpf" placeholder="000.000.000-00">
+    </div>
+    <div>
+      <label for="renda">Renda mensal (R$)</label>
+      <input id="renda" name="renda_mensal" type="text" data-mascara="moeda" placeholder="0,00">
+    </div>
+  </div>
+
+  <div class="linha">
+    <div>
+      <label for="rg">RG</label>
+      <input id="rg" name="rg">
+    </div>
+    <div>
+      <label for="estado">Estado civil</label>
+      <input id="estado" name="estado_civil">
+    </div>
+  </div>
+  <label for="profissao">Profissão</label>
+  <input id="profissao" name="profissao">
+  <label for="cep">CEP (preenche o endereço)</label>
+  <input id="cep" data-mascara="cep" data-viacep-endereco="endereco" data-viacep-status="cep-status" placeholder="00000-000" autocomplete="postal-code">
+  <span class="campo-status" id="cep-status" role="status"></span>
+  <label for="endereco">Endereço</label>
+  <input id="endereco" name="endereco" placeholder="Rua, número, complemento">
+
+  <label for="garantia">Tipo de garantia (só uma por contrato)</label>
+  <select id="garantia" name="garantia_tipo">
+    <option value="">Selecione</option>
+    <option value="fiador">Fiador</option>
+    <option value="seguro_fianca">Seguro fiança</option>
+    <option value="caucao" selected>Caução</option>
+    <option value="sem_garantia">Sem garantia</option>
+  </select>
+
+  <label for="garantia-detalhe">Detalhe da garantia (o locatário escolhe; geralmente só 1 mês de caução)</label>
+  <input id="garantia-detalhe" name="garantia_detalhe" value="Caução de 1 mês de aluguel" placeholder="Ex.: Caução de 1 mês de aluguel">
+
+  <button type="submit">Salvar inquilino</button>
+  <span id="status" role="status"></span>
+</form>
+
+<nav><a href="/">← Voltar para cadastro de imóvel</a></nav>
+
+<script src="/formularios.js"></script>
+<script>
+  var API = ''; // mesma origem: funciona local e no deploy
+
+  var F = window.Formularios || null;
+  function parseValorLocal(v) {
+    if (F) return F.parseValor(v);
+    var t = String(v || '').trim();
+    return t.indexOf(',') >= 0 ? parseFloat(t.replace(/\./g, '').replace(',', '.')) : parseFloat(t);
+  }
+  function erroCampo(input, mensagem, statusEl) {
+    if (F) return F.erroNoCampo(input, mensagem, statusEl);
+    if (statusEl) { statusEl.textContent = ' ' + mensagem; statusEl.className = ''; }
+    if (input && input.focus) input.focus();
+    return false;
+  }
+  function cepIncompleto(id) {
+    var v = document.getElementById(id).value.trim();
+    return v !== '' && v.replace(/\D/g, '').length !== 8;
+  }
+  fetch(API + '/api/health').then(function (r) { return r.json(); }).then(function (j) {
+    if (!j.ok) document.getElementById('aviso').textContent = 'Não foi possível conectar: ' + (j.erro || '');
+  }).catch(function () {
+    document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';
+  });
+
+  document.getElementById('form-inquilino').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var statusEl = document.getElementById('status');
+    var telefoneEl = document.getElementById('telefone');
+    var cpfEl = document.getElementById('cpf');
+    var rendaEl = document.getElementById('renda');
+    var rendaValor = parseValorLocal(rendaEl.value);
+    if (F && telefoneEl.value.trim() && !F.validarWhatsApp(telefoneEl.value)) return erroCampo(telefoneEl, 'Telefone/WhatsApp inválido. Use DDD + número, ex.: (83) 99999-9999.', statusEl);
+    if (F && cpfEl.value.trim() && !F.validarCPF(cpfEl.value)) return erroCampo(cpfEl, 'CPF inválido. Confira os dígitos.', statusEl);
+    if (cepIncompleto('cep')) return erroCampo(document.getElementById('cep'), 'CEP incompleto. Complete os 8 dígitos ou apague o CEP.', statusEl);
+    if (rendaEl.value.trim() && (isNaN(rendaValor) || rendaValor < 0)) return erroCampo(rendaEl, 'Renda mensal inválida. Digite um valor em reais, ex.: 2.500,00.', statusEl);
+    var dados = {
+      nome: document.getElementById('nome').value.trim(),
+      email: document.getElementById('email').value.trim(),
+      telefone: document.getElementById('telefone').value.trim(),
+      cpf: document.getElementById('cpf').value.trim(),
+      rg: document.getElementById('rg').value.trim(),
+      estado_civil: document.getElementById('estado').value.trim(),
+      profissao: document.getElementById('profissao').value.trim(),
+      endereco: document.getElementById('endereco').value.trim(),
+      renda_mensal: rendaValor || null,
+      garantia_tipo: document.getElementById('garantia').value,
+      garantia_detalhe: document.getElementById('garantia-detalhe').value.trim()
+    };
+    fetch(API + '/api/inquilinos', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados)
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+      statusEl.textContent = ' Salvo com sucesso.';
+      statusEl.className = 'ok';
+      document.getElementById('form-inquilino').reset();
+    }).catch(function (err) {
+      statusEl.textContent = ' Não gravou: ' + err.message;
+      statusEl.className = '';
+    });
+  });
+</script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+</body>
+</html>

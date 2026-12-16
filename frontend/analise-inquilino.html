@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Análise do inquilino</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #eef2f6; color: #1f2430; }
+  main { max-width: 760px; margin: 1.5rem auto; padding: 0 1rem; }
+  .card { background: #fff; border: 1px solid #dbe2ea; border-radius: 12px; padding: 1rem 1.2rem; margin-bottom: 1rem; }
+  .aviso { background: #fff7e6; border: 1px solid #e6c87a; border-radius: 10px; padding: .8rem 1rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  input, select, textarea { width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .65rem; border: 1px solid #b8bec9; border-radius: 8px; font-size: 1rem; min-height: 48px; }
+  .linha { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 640px) { .linha { grid-template-columns: 1fr; } }
+  .check { display: flex; gap: .6rem; align-items: flex-start; font-weight: 400; }
+  .check input { width: auto; min-height: auto; margin-top: .25rem; }
+  button { margin-top: 1.2rem; background: #16324f; color: #fff; border: 0; border-radius: 8px; padding: .8rem 1.4rem; font-size: 1rem; min-height: 48px; cursor: pointer; }
+  .ok { color: #15803d; font-weight: 700; }
+  .erro { color: #b42318; font-weight: 700; }
+</style>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<header class="topo"><div class="marca">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div><nav class="menu" aria-label="Menu principal"><a href="/">Painel</a><a class="menu-destaque" href="/novo-aluguel.html">+ Novo aluguel</a><a href="/contratos.html">Contratos</a><a href="/pagamentos.html">Pagamentos</a><details class="menu-mais"><summary>Mais &#9662;</summary><div class="menu-mais-lista"><a href="/cadastro-imovel.html">Cadastrar imóvel</a><a href="/cadastro-inquilino.html">Inquilinos</a><a href="/analise-inquilino.html">Análise do inquilino</a><a href="/historico-inquilino.html">Histórico do inquilino</a><a href="/cadastro-contrato.html">Novo contrato</a><a href="/cadastro-proprietario.html">Meus dados</a><a href="/vistoria.html">Vistoria com fotos</a><a href="/assinatura.html">Minha assinatura</a></div></details></nav></header>
+<main>
+<h1>Análise do inquilino</h1>
+<p class="aviso">O app <strong>não consulta Serasa/SPC</strong> e não inventa score. Aqui você registra o que o inquilino informou e entregou e, se você mesmo fez uma consulta externa com autorização dele, o resultado que viu. <strong>Se tiver restrição, quem decide é você:</strong> aceitar, aceitar com caução maior ou recusar. Esta análise é interna — o inquilino não vê.</p>
+<div class="card" id="cabecalho"><p>Carregando…</p></div>
+<div class="card"><h2>Resumo simples</h2><ul id="resumo"></ul></div>
+<form class="card" id="form-analise">
+  <h2>Dados e documentos</h2>
+  <label class="check"><input type="checkbox" id="autorizacao"> O inquilino autorizou a consulta externa</label>
+  <label for="autorizacao-em">Data da autorização</label>
+  <input id="autorizacao-em" type="date">
+  <div class="linha">
+    <div><label for="renda">Renda mensal informada (R$)</label><input id="renda" type="number" min="0" step="0.01"></div>
+    <div><label for="profissao">Profissão</label><input id="profissao"></div>
+  </div>
+  <div class="linha">
+    <div><label for="garantia">Garantia</label>
+      <select id="garantia"><option value="">Selecione</option><option value="caucao">Caução</option><option value="fiador">Fiador</option><option value="seguro_fianca">Seguro fiança</option><option value="sem_garantia">Sem garantia</option></select></div>
+    <div><label for="caucao">Valor da caução combinada (R$)</label><input id="caucao" type="number" min="0" step="0.01"></div>
+  </div>
+  <label>Documentos recebidos</label>
+  <label class="check"><input type="checkbox" class="doc" value="documento_identidade"> Documento de identidade</label>
+  <label class="check"><input type="checkbox" class="doc" value="comprovante_renda"> Comprovante de renda</label>
+  <label class="check"><input type="checkbox" class="doc" value="comprovante_residencia"> Comprovante de residência</label>
+  <label class="check"><input type="checkbox" class="doc" value="referencias"> Referências</label>
+  <label class="check"><input type="checkbox" class="doc" value="contrato_trabalho_ou_extrato"> Contrato de trabalho ou extrato</label>
+  <label for="referencias">Referências e observações dos documentos</label>
+  <textarea id="referencias" rows="3"></textarea>
+
+  <h2>Consulta externa feita por você</h2>
+  <div class="linha">
+    <div><label for="consulta">Resultado</label>
+      <select id="consulta"><option value="nao_consultado">Não consultado</option><option value="sem_restricao">Sem restrição</option><option value="com_restricao">Com restrição</option></select></div>
+    <div><label for="consulta-data">Data da consulta</label><input id="consulta-data" type="date"></div>
+  </div>
+  <label for="consulta-obs">Observação da consulta</label>
+  <textarea id="consulta-obs" rows="2" placeholder="Ex.: consultei com autorização; restrição antiga de valor baixo"></textarea>
+
+  <h2>Sua decisão</h2>
+  <label class="check"><input type="radio" name="decisao" value=""> Ainda não decidi</label>
+  <label class="check"><input type="radio" name="decisao" value="aceitar"> Aceitar</label>
+  <label class="check"><input type="radio" name="decisao" value="aceitar_caucao_maior"> Aceitar com caução maior (informe o valor acima)</label>
+  <label class="check"><input type="radio" name="decisao" value="recusar"> Recusar</label>
+  <label for="decisao-obs">Observação da decisão</label>
+  <textarea id="decisao-obs" rows="2"></textarea>
+  <button type="submit">Salvar análise</button>
+  <span id="status" role="status"></span>
+</form>
+<p><a href="/contratos.html">← Voltar para Contratos</a></p>
+</main>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+<script>
+  var contrato = new URLSearchParams(location.search).get('contrato') || '';
+  function brl(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+  function esc(t) { var d = document.createElement('div'); d.textContent = t == null ? '' : t; return d.innerHTML; }
+  function mostrarResumo(pontos) {
+    document.getElementById('resumo').innerHTML = (pontos || []).map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('');
+  }
+  if (!contrato) {
+    document.getElementById('cabecalho').innerHTML = '<p>Escolha um contrato em <a href="/contratos.html">Contratos</a> e toque em <strong>Análise do inquilino</strong>.</p>';
+    document.getElementById('form-analise').style.display = 'none';
+    mostrarResumo(['A análise é feita por contrato, para comparar a renda com o valor do aluguel.']);
+  } else {
+    fetch('/api/contratos/' + contrato + '/analise-inquilino')
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        if (!res.ok) throw new Error(res.j.erro || 'Erro ao carregar');
+        var j = res.j, a = j.analise || {};
+        document.getElementById('cabecalho').innerHTML =
+          '<p><strong>' + esc(j.inquilino.nome || 'Inquilino') + '</strong> — aluguel de ' + brl(j.contrato.valor) + '/mês (' + esc(j.contrato.status || '') + ')</p>' +
+          (j.migracao_pendente ? '<p class="erro">Falta rodar a migração 007 no Neon para salvar a análise.</p>' : '');
+        mostrarResumo(j.resumo);
+        document.getElementById('autorizacao').checked = !!a.autorizacao_consulta;
+        document.getElementById('autorizacao-em').value = (a.autorizacao_em || '').slice(0, 10);
+        document.getElementById('renda').value = a.renda_mensal != null ? a.renda_mensal : (j.inquilino.renda_mensal || '');
+        document.getElementById('profissao').value = a.profissao || j.inquilino.profissao || '';
+        document.getElementById('garantia').value = a.garantia_tipo || j.inquilino.garantia_tipo || '';
+        document.getElementById('caucao').value = a.caucao_valor || '';
+        document.getElementById('referencias').value = a.referencias || '';
+        document.querySelectorAll('.doc').forEach(function (c) { c.checked = (a.documentos_recebidos || []).indexOf(c.value) >= 0; });
+        document.getElementById('consulta').value = a.consulta_resultado || 'nao_consultado';
+        document.getElementById('consulta-data').value = (a.consulta_data || '').slice(0, 10);
+        document.getElementById('consulta-obs').value = a.consulta_observacao || '';
+        document.querySelectorAll('input[name="decisao"]').forEach(function (r) { r.checked = r.value === (a.decisao || ''); });
+        document.getElementById('decisao-obs').value = a.decisao_observacao || '';
+      })
+      .catch(function (err) {
+        document.getElementById('cabecalho').innerHTML = '<p class="erro">' + esc(err.message) + '</p>';
+      });
+  }
+  document.getElementById('form-analise').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var status = document.getElementById('status');
+    var decisao = document.querySelector('input[name="decisao"]:checked');
+    var dados = {
+      autorizacao_consulta: document.getElementById('autorizacao').checked,
+      autorizacao_em: document.getElementById('autorizacao-em').value || null,
+      renda_mensal: parseFloat(document.getElementById('renda').value) || null,
+      profissao: document.getElementById('profissao').value.trim(),
+      garantia_tipo: document.getElementById('garantia').value,
+      caucao_valor: parseFloat(document.getElementById('caucao').value) || null,
+      referencias: document.getElementById('referencias').value.trim(),
+      documentos_recebidos: Array.prototype.map.call(document.querySelectorAll('.doc:checked'), function (c) { return c.value; }),
+      consulta_resultado: document.getElementById('consulta').value,
+      consulta_data: document.getElementById('consulta-data').value || null,
+      consulta_observacao: document.getElementById('consulta-obs').value.trim(),
+      decisao: decisao ? decisao.value : '',
+      decisao_observacao: document.getElementById('decisao-obs').value.trim()
+    };
+    fetch('/api/contratos/' + contrato + '/analise-inquilino', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dados)
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        if (!res.ok) throw new Error(res.j.erro || 'Erro ao salvar');
+        status.textContent = ' Análise salva. Decisão registrada na linha do tempo do contrato.';
+        status.className = 'ok';
+        mostrarResumo(res.j.resumo);
+      })
+      .catch(function (err) { status.textContent = ' Não gravou: ' + err.message; status.className = 'erro'; });
+  });
+</script>
+</body>
+</html>

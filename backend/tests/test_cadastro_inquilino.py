@@ -1,12 +1,13 @@
 """Cadastro de inquilino: erro claro em vez de "Erro interno".
 
-Reproduz o caso do Ewerton (14/12, login admin só com senha):
+Login admin só com senha (legado):
 salvar inquilino com e-mail já cadastrado batia no índice único
 idx_inquilinos_email_login (migração 005) e a tela mostrava só
 "Não gravou: Erro interno, tente novamente". Sem banco/Neon.
 """
 import pytest
 
+import core
 import server
 
 
@@ -75,9 +76,9 @@ def _limpar_rate_limit():
 
 
 def _client_admin(monkeypatch, conn):
-    """Login legado admin (só senha, sem proprietario_id), como o do Ewerton."""
+    """Login legado admin (só senha, sem proprietario_id)."""
     monkeypatch.setenv("APP_PASSWORD", "senha-admin-teste")
-    monkeypatch.setattr(server, "get_conn", lambda: conn)
+    monkeypatch.setattr(core, "get_conn", lambda: conn)
     client = server.app.test_client()
     with client.session_transaction() as sess:
         sess["logado"] = True

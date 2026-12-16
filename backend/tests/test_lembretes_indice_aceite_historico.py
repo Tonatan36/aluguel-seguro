@@ -11,6 +11,7 @@ import pytest
 
 import indices
 import lembretes
+import core
 import server
 from aceite import hash_contrato, mascarar_cpf, validar_aceite
 from dossie import gerar_pdf_dossie
@@ -153,7 +154,7 @@ def test_job_sem_provedor_gera_fila_whatsapp_e_timeline(monkeypatch):
     for var in ("BREVO_API_KEY", "RESEND_API_KEY", "EMAIL_FROM", "CRON_TOKEN"):
         monkeypatch.delenv(var, raising=False)
     conn = _ConnJob([_pagamento(date.today() + timedelta(days=3))])
-    monkeypatch.setattr(server, "get_conn", lambda: conn)
+    monkeypatch.setattr(core, "get_conn", lambda: conn)
     client = server.app.test_client()
     resp = client.post("/api/jobs/lembretes")
     assert resp.status_code == 200
@@ -175,10 +176,10 @@ def test_job_com_provedor_envia_email(monkeypatch):
     monkeypatch.setenv("EMAIL_FROM", "app@exemplo.com")
     enviados = []
     monkeypatch.setattr(
-        server, "enviar_email",
+        core, "enviar_email",
         lambda *a, **k: enviados.append(a) or (True, "brevo"))
     conn = _ConnJob([_pagamento(date.today())])
-    monkeypatch.setattr(server, "get_conn", lambda: conn)
+    monkeypatch.setattr(core, "get_conn", lambda: conn)
     resp = server.app.test_client().post("/api/jobs/atualizar-atrasos")
     dados = resp.get_json()["lembretes"]
     assert dados["enviados_email"] == 1 and len(enviados) == 1
@@ -189,7 +190,7 @@ def test_job_com_provedor_envia_email(monkeypatch):
 def test_job_sem_migracao_nao_quebra(monkeypatch):
     monkeypatch.delenv("CRON_TOKEN", raising=False)
     conn = _ConnJob([], tabela=False)
-    monkeypatch.setattr(server, "get_conn", lambda: conn)
+    monkeypatch.setattr(core, "get_conn", lambda: conn)
     resp = server.app.test_client().post("/api/jobs/lembretes")
     assert resp.status_code == 200
     assert resp.get_json()["lembretes"]["migracao_pendente"] is True
@@ -287,7 +288,7 @@ class _ConnContrato:
 
 def _client(monkeypatch, conn, sessao):
     monkeypatch.setenv("APP_PASSWORD", "senha-admin-teste")
-    monkeypatch.setattr(server, "get_conn", lambda: conn)
+    monkeypatch.setattr(core, "get_conn", lambda: conn)
     client = server.app.test_client()
     with client.session_transaction() as sess:
         sess.update(sessao)
@@ -296,7 +297,7 @@ def _client(monkeypatch, conn, sessao):
 
 def test_previa_indice_nao_aplica_e_aplicar_exige_confirmacao(monkeypatch):
     conn = _ConnContrato()
-    monkeypatch.setattr(server, "buscar_indice", lambda indice: {
+    monkeypatch.setattr(core, "buscar_indice", lambda indice: {
         "indice": "IPCA", "percentual_acumulado": 6.1678,
         "periodo_inicio": "2026-01-01", "periodo_fim": "2026-12-01",
         "meses": [], "fonte": "Banco Central do Brasil (SGS), série 433",
@@ -358,8 +359,13 @@ def test_aceite_proprietario_e_inquilino_registram(monkeypatch):
     assert inserts[0][6] == "203.0.113.10"  # IP registrado
     timeline = [a for sql, a in conn.sqls if "eventos_timeline" in sql]
     assert timeline and "Aceite no app" in timeline[0][1]
-    # Inquilino pelo link, sem marcar aceite: 400.
-    inq = _client(monkeypatch, conn, {})
+    # Link só com o ID do contrato, sem token: 401 (migração 009).
+    sem_token = _client(monkeypatch, conn, {})
+    assert sem_token.post("/api/inquilino/c1/aceite", json={
+        "nome": "Inquilino Teste", "aceito": True}).status_code == 401
+    # Inquilino logado, sem marcar aceite: 400.
+    inq = _client(monkeypatch, conn,
+                  {"inquilino_logado": True, "inquilino_id": "inq-1"})
     assert inq.post("/api/inquilino/c1/aceite",
                     json={"nome": "Inquilino Teste"}).status_code == 400
     resp = inq.post("/api/inquilino/c1/aceite",

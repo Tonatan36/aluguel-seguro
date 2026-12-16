@@ -1,12 +1,13 @@
 """Análise do inquilino: sem consulta paga, sem score, decisão do dono.
 
-Regra do Ewerton: se o inquilino tiver restrição, o proprietário decide
+Regra de produto: se o inquilino tiver restrição, o proprietário decide
 aceitar ou não. Sem banco/Neon: regras puras + rotas com conexão falsa.
 """
 from datetime import date
 
 import pytest
 
+import core
 import server
 from analise import normalizar_analise, resumo_risco
 from dossie import gerar_pdf_dossie
@@ -107,7 +108,7 @@ class _ConnFalsa:
 
 def _client(monkeypatch, conn, sessao):
     monkeypatch.setenv("APP_PASSWORD", "senha-admin-teste")
-    monkeypatch.setattr(server, "get_conn", lambda: conn)
+    monkeypatch.setattr(core, "get_conn", lambda: conn)
     client = server.app.test_client()
     with client.session_transaction() as sess:
         sess.update(sessao)

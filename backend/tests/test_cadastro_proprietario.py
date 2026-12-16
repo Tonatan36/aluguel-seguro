@@ -1,4 +1,4 @@
-"""Cadastro de proprietário com senha — caso do Ewerton (14/12).
+"""Cadastro de proprietário com senha.
 
 Ele entrou com o login legado (só senha, admin) e não achou onde definir
 e-mail + senha da conta própria. A tela agora tem senha + confirmação logo
@@ -9,6 +9,7 @@ Sem banco/Neon: conexão falsa captura o SQL.
 import pytest
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import core
 import server
 
 
@@ -69,7 +70,7 @@ def _limpar_rate_limit():
 
 def _client(monkeypatch, conn, proprietario_id=None):
     monkeypatch.setenv("APP_PASSWORD", "senha-admin-teste")
-    monkeypatch.setattr(server, "get_conn", lambda: conn)
+    monkeypatch.setattr(core, "get_conn", lambda: conn)
     client = server.app.test_client()
     with client.session_transaction() as sess:
         sess["logado"] = True
@@ -82,7 +83,7 @@ def test_admin_define_email_e_senha_hash_sem_expor(monkeypatch):
     conn = _ConnFalsa()
     client = _client(monkeypatch, conn)  # admin: só senha, sem conta própria
     resp = client.post("/api/proprietarios", json={
-        "nome": "Ewerton", "email": "Ewerton@Exemplo.com",
+        "nome": "Maria", "email": "Maria@Exemplo.com",
         "chave_pix": "x", "cidade": "João Pessoa",
         "senha": "minha-senha", "senha_confirmacao": "minha-senha"})
     assert resp.status_code == 201
@@ -91,7 +92,7 @@ def test_admin_define_email_e_senha_hash_sem_expor(monkeypatch):
     assert "e-mail e a senha" in dados["mensagem"]
     assert "senha_hash" not in dados and "minha-senha" not in str(dados)
     args = conn.insert_args()
-    assert args[1] == "ewerton@exemplo.com"  # e-mail normalizado p/ login
+    assert args[1] == "maria@exemplo.com"  # e-mail normalizado p/ login
     assert args[-1] != "minha-senha"
     assert check_password_hash(args[-1], "minha-senha")
     # Upsert mantém a senha quando o campo vem em branco.
@@ -105,20 +106,20 @@ def test_senha_em_branco_nao_troca_e_curta_ou_diferente_400(monkeypatch):
     conn = _ConnFalsa()
     client = _client(monkeypatch, conn)
     resp = client.post("/api/proprietarios", json={
-        "nome": "Ewerton", "email": "e@exemplo.com",
+        "nome": "Maria", "email": "e@exemplo.com",
         "senha": "", "senha_confirmacao": ""})
     assert resp.status_code == 201
     assert resp.get_json()["senha_definida"] is False
     assert conn.insert_args()[-1] is None  # coalesce preserva a atual
 
     resp = client.post("/api/proprietarios", json={
-        "nome": "Ewerton", "email": "e@exemplo.com",
+        "nome": "Maria", "email": "e@exemplo.com",
         "senha": "123", "senha_confirmacao": "123"})
     assert resp.status_code == 400
     assert "6 ou mais" in resp.get_json()["erro"]
 
     resp = client.post("/api/proprietarios", json={
-        "nome": "Ewerton", "email": "e@exemplo.com",
+        "nome": "Maria", "email": "e@exemplo.com",
         "senha": "senha-um", "senha_confirmacao": "senha-dois"})
     assert resp.status_code == 400
     assert "não conferem" in resp.get_json()["erro"]
@@ -138,10 +139,10 @@ def test_proprietario_nao_define_senha_de_outro(monkeypatch):
 def test_login_com_email_e_senha_definidos(monkeypatch):
     conn = _ConnFalsa(hash_login=generate_password_hash("minha-senha"))
     monkeypatch.setenv("APP_PASSWORD", "senha-admin-teste")
-    monkeypatch.setattr(server, "get_conn", lambda: conn)
+    monkeypatch.setattr(core, "get_conn", lambda: conn)
     client = server.app.test_client()
     resp = client.post("/api/login", json={
-        "email": "Ewerton@Exemplo.com", "senha": "minha-senha"})
+        "email": "Maria@Exemplo.com", "senha": "minha-senha"})
     assert resp.status_code == 200
     with client.session_transaction() as sess:
         assert sess["proprietario_id"] == "prop-1"
@@ -151,7 +152,7 @@ def test_login_com_email_e_senha_definidos(monkeypatch):
 
 def test_tela_tem_senha_e_confirmacao_apos_email():
     from pathlib import Path
-    html = (Path(server.ROOT) / "cadastro-proprietario.html").read_text(
+    html = (Path(server.FRONTEND) / "cadastro-proprietario.html").read_text(
         encoding="utf-8")
     assert 'id="senha"' in html and 'id="senha-confirmacao"' in html
     assert html.index('id="email"') < html.index('id="senha"') \

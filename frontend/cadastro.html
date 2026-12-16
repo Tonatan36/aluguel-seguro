@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aluguel Seguro — Criar conta</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<header class="topo"><div class="marca"><img src="/favicon.svg" alt="Aluguel Seguro">Aluguel <span>Seguro</span></div><div class="slogan">Tudo registrado: contrato, Pix, vistoria e linha do tempo.</div></header>
+<main>
+<h1>Criar sua conta</h1>
+<p>Conta de proprietário: você vê só os seus imóveis, inquilinos e contratos.</p>
+<form id="f" class="card">
+<label>Nome completo<input id="nome" required></label>
+<label>E-mail<input id="email" type="email" required></label>
+<label>Telefone<input id="telefone"></label>
+<label>Chave Pix (para receber o aluguel direto)<input id="chave_pix" placeholder="CPF, e-mail ou chave aleatória"></label>
+<label>Cidade<input id="cidade" value="João Pessoa"></label>
+<label>Senha (6 ou mais caracteres)<input id="senha" type="password" minlength="6" required></label>
+<button>Criar conta e entrar</button> <span id="s"></span>
+</form>
+<p>Já tem conta? <a href="/login.html">Entrar</a></p>
+</main>
+<script>
+document.getElementById('f').addEventListener('submit', function (e) {
+  e.preventDefault();
+  var v = function (id) { return document.getElementById(id).value; };
+  fetch('/api/cadastro', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ nome: v('nome'), email: v('email'), telefone: v('telefone'), chave_pix: v('chave_pix'), cidade: v('cidade'), senha: v('senha') }) })
+    .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    .then(function (res) { if (res.ok) location.href = '/'; else document.getElementById('s').textContent = ' ' + (res.j.erro || 'Erro ao criar conta.'); });
+});
+</script>
+<footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+</body>
+</html>
