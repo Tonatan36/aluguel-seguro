@@ -26,6 +26,7 @@
   nav { margin: 1.5rem 0; }
   nav a { color: #1f3a5f; }
   .vazio { background: #fff; border: 1px dashed #ccc; border-radius: 12px; padding: 2rem; text-align: center; color: #666; }
+  .copiar-status { color: #177245; font-weight: 600; font-size: .9rem; align-self: center; }
 </style>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/estilos.css">
@@ -39,8 +40,12 @@
 <nav><a href="/cadastro-contrato.html">+ Novo contrato</a></nav>
 </main>
 <footer class="rodape">Aluguel Seguro — contrato, Pix direto e vistoria, tudo registrado.</footer>
+<script src="/formularios.js"></script>
 <script>
   var API = '';
+
+  var F = window.Formularios || null;
+  function esc(v) { var d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML; }
   function brl(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
   function dataBR(d) { if (!d) return ''; var p = String(d).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : d; }
   fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
@@ -48,12 +53,13 @@
     if (!Array.isArray(dados) || !dados.length) { el.innerHTML = '<div class="vazio">Nenhum contrato ainda.<br><br><a class="btn" href="/cadastro-contrato.html">+ Novo contrato</a></div>'; return; }
     el.innerHTML = dados.map(function (c) {
       return '<div class="card">' +
-        '<span class="badge ' + (c.status || '') + '">' + (c.status || 'rascunho') + '</span>' +
+        '<span class="badge ' + esc(c.status || '').replace(/[^a-z-]/g, '') + '">' + esc(c.status || 'rascunho') + '</span>' +
         '<div class="valor">' + brl(c.valor) + ' / mês</div>' +
         '<div class="periodo">' + dataBR(c.inicio) + ' a ' + dataBR(c.fim) + '</div>' +
         '<div class="acoes"><a class="btn" href="' + API + '/api/contratos/' + c.id + '/pdf">Baixar PDF</a>' +
         '<a class="btn secundario" href="/inquilino.html?contrato=' + c.id + '" target="_blank" rel="noopener">Área do inquilino</a>' +
         '<button class="btn secundario copiar-link" data-id="' + c.id + '">Copiar link do inquilino</button>' +
+        '<span class="copiar-status" data-id="' + c.id + '" role="status"></span>' +
         '<a class="btn secundario" href="/analise-inquilino.html?contrato=' + c.id + '">Análise do inquilino</a>' +
         '<a class="btn secundario" href="/historico-inquilino.html?inquilino=' + c.inquilino_id + '">Histórico do inquilino</a>' +
         '<a class="btn secundario" href="' + API + '/api/contratos/' + c.id + '/dossie.pdf">Baixar dossiê</a></div>' +
@@ -87,8 +93,23 @@
     el.querySelectorAll('button.copiar-link').forEach(function (b) {
       b.addEventListener('click', function () {
         var link = location.origin + '/inquilino.html?contrato=' + b.dataset.id;
-        if (navigator.clipboard) { navigator.clipboard.writeText(link).then(function () { alert('Link copiado: ' + link); }); }
-        else { prompt('Copie o link da área do inquilino:', link); }
+        var status = el.querySelector('span.copiar-status[data-id="' + b.dataset.id + '"]');
+        function feito(ok) {
+          if (status) {
+            status.textContent = ok ? 'Link copiado! Cole no WhatsApp do inquilino.' : '';
+            if (ok) setTimeout(function () { status.textContent = ''; }, 4000);
+          }
+          if (!ok) prompt('Copie o link da área do inquilino:', link);
+        }
+        if (F) { F.copiarTexto(link, b).then(feito); }
+        else if (navigator.clipboard) {
+          navigator.clipboard.writeText(link).then(function () {
+            var original = b.textContent;
+            b.textContent = 'Copiado!';
+            setTimeout(function () { b.textContent = original; }, 2500);
+            feito(true);
+          }, function () { feito(false); });
+        } else { feito(false); }
       });
     });
     el.querySelectorAll('button.aceite-prop').forEach(function (b) {

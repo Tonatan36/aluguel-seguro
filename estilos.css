@@ -148,3 +148,63 @@ input, select, textarea { min-height: 48px; font-size: 1rem; }
   .menu-mais-lista { right: auto; left: 0; }
   button, .btn, a.btn { width: auto; }
 }
+
+/* Layout único (layout.js): cabeçalho, barra inferior e cards por imóvel */
+[hidden] { display: none !important; }
+.topo--app .marca .sair { margin-left: auto; float: none; }
+.menu a.ativo { background: rgba(255,255,255,.32); }
+.menu-mais-lista a.ativo { background: var(--fundo); }
+.barra-inferior, .barra-mais { display: none; }
+.linha-campos { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.linha-campos input { flex: 1 1 200px; width: auto; }
+
+/* Cards por imóvel no painel */
+.imoveis-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
+.imovel-card { border: 1px solid var(--borda); border-radius: 14px; padding: 1rem 1.1rem; background: #fbfcfe; }
+.imovel-topo { display: flex; align-items: flex-start; justify-content: space-between; gap: .6rem; }
+.imovel-topo h3 { font-size: 1rem; margin: 0; overflow-wrap: anywhere; }
+.imovel-meta { color: var(--cinza); margin: .45rem 0 0; font-size: .95rem; }
+.imovel-acoes { margin: .8rem 0 0; display: flex; flex-wrap: wrap; gap: .5rem; }
+.imovel-acoes .btn-acao { margin-left: 0; }
+.status-pill { flex: none; border-radius: 999px; padding: .15rem .6rem; font-size: .78rem; font-weight: 700; }
+.status-atrasado { background: var(--laranja-claro); color: var(--laranja); }
+.status-vence-breve { background: #fef3c7; color: #92400e; }
+.status-a-vencer { background: #e0ecf7; color: var(--azul-claro); }
+.status-em-dia { background: var(--verde-claro); color: var(--verde); }
+.status-vago { background: #e5e7eb; color: #4b5563; }
+
+/* Celular: menu do topo sai, entra a barra inferior fixa */
+@media (max-width: 760px) {
+  .topo--app .menu { display: none; }
+  .topo--app { padding: .8rem 1rem; }
+  body.com-barra-inferior { padding-bottom: calc(72px + env(safe-area-inset-bottom)) !important; }
+  .barra-inferior {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+    background: #fff; border-top: 1px solid var(--borda);
+    box-shadow: 0 -4px 18px rgba(15,36,56,.12);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .barra-item {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: .15rem; min-height: 60px; padding: .45rem .2rem;
+    color: var(--cinza); font-size: .78rem; font-weight: 600;
+    background: none !important; border: 0 !important; border-radius: 0; cursor: pointer;
+    font-family: inherit;
+  }
+  .barra-item svg { width: 23px; height: 23px; }
+  .barra-item:hover { text-decoration: none; color: var(--azul); }
+  .barra-item.ativo { color: var(--verde); }
+  .barra-item:focus-visible { outline: 2px solid var(--azul-claro); outline-offset: -2px; }
+  .barra-mais {
+    display: flex; flex-direction: column; position: fixed; left: .8rem; right: .8rem;
+    bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 41;
+    background: #fff; border: 1px solid var(--borda); border-radius: 16px;
+    box-shadow: 0 16px 40px rgba(15,36,56,.28); padding: .6rem;
+    max-height: 70vh; overflow-y: auto;
+  }
+  .barra-mais-titulo { margin: .3rem .6rem .4rem; color: var(--cinza); font-size: .82rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+  .barra-mais a { color: var(--azul); font-weight: 600; padding: .75rem .6rem; border-radius: 10px; }
+  .barra-mais a:hover, .barra-mais a.ativo { background: var(--fundo); text-decoration: none; }
+  .imoveis-cards { grid-template-columns: 1fr; }
+  .linha-campos button { width: 100%; }
+}

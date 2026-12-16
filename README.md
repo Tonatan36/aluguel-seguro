@@ -58,7 +58,7 @@ Não mande a connection string no chat. Ela fica só no `.env` local:
 
 ## Colocar no ar (deploy)
 
-O app já está pronto para deploy com `Procfile`, `render.yaml` e `Dockerfile` (gunicorn). No Render/Railway, configure as variáveis `DATABASE_URL` (Neon), `APP_PASSWORD` e `APP_SECRET`. Atenção: `backend/uploads/` é disco local — em deploy, use um storage (ex.: S3/Cloudflare R2) para fotos e comprovantes não se perderem a cada deploy.
+O app já está pronto para deploy com `Procfile`, `render.yaml` e `Dockerfile` (gunicorn). No Render/Railway, configure as variáveis `DATABASE_URL` (Neon), `APP_PASSWORD` e `APP_SECRET`. Atenção: `backend/uploads/` é disco local e efêmero no Render — redeploy/reinício pode apagar fotos e comprovantes. O código já suporta Cloudflare R2 **privado** (ver Arquivos seguros), mas ele **não está ativado**: ativar é decisão futura do Ewerton (conta, bucket privado e token), sem pressa e sem cartão por esta tarefa.
 
 ## Job diário: atraso + lembretes automáticos
 
@@ -93,6 +93,31 @@ O Render Cron Job é pago; alternativas gratuitas chamando o endpoint
 Defina `CRON_TOKEN` nas variáveis do Render com uma senha longa e
 aleatória. Sem `CRON_TOKEN` no ambiente, o endpoint aceita sem token
 (só use assim no modo local).
+
+## Arquivos seguros (comprovantes, fotos, contrato assinado)
+
+- Todo upload (comprovante de pagamento, comprovante da assinatura, fotos de vistoria e PDF assinado no gov.br) é validado por **extensão + conteúdo real (magic bytes)** em `backend/arquivos.py`: HTML renomeado para `.jpg` ou PNG renomeado para `.pdf` é recusado com mensagem em pt-BR. Foto de vistoria valida o lote inteiro antes de salvar qualquer arquivo.
+- O nome gravado é **aleatório** (`comprovante-<uuid>.pdf`, `foto-vistoria-<uuid>.jpg`, `contrato-assinado-<uuid>.pdf`), sem nome original e sem ID de contrato/pagamento/pessoa. URLs de foto coladas (imóvel/vistoria/manutenção) só aceitam `http(s)://` ou `/uploads/...` — `javascript:`/`data:` são recusados.
+- **Nenhum arquivo tem URL pública.** `GET /uploads/<nome>` só entrega para: proprietário dono do contrato/imóvel/assinatura, inquilino do contrato (sessão própria), admin (`APP_PASSWORD`) ou **link assinado temporário** (HMAC, 24h) que a área do inquilino por link recebe só para o PDF daquele contrato. Sem login e sem link válido: 401; outro proprietário/inquilino: 403. Resposta com `nosniff`, CSP `sandbox` e `Cache-Control: private, no-store`.
+- **R2 privado, sem ativar**: `backend/storage.py` já sabe gravar em bucket privado do Cloudflare R2 e, depois da checagem de permissão, redirecionar para URL assinada de 1 hora (`R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`; `R2_PUBLIC_URL` não é mais usado para arquivo novo). Sem essas variáveis, fica no disco local. Ativar exige decisão do Ewerton — esta tarefa não ativa nem pede cartão. Arquivos antigos com nome previsível continuam acessíveis só pelo dono/admin (a rota confere a referência no banco); URL antiga pública do R2, se existir no banco, é reescrita para a rota autenticada nas respostas da API.
+
+## E-mails do sistema (Brevo/Resend, sem fingir envio)
+
+Templates em `backend/emails.py`, envio por `lembretes.enviar_email`: **só sai e-mail de verdade com `BREVO_API_KEY` ou `RESEND_API_KEY` + `EMAIL_FROM`** no ambiente. Sem provedor, nenhuma chamada de rede é feita e a rota devolve `enviado: false` — o evento continua registrado no app. Nenhum e-mail leva senha, chave Pix ou Pix Copia e Cola; ele avisa e aponta para o app (`APP_BASE_URL` monta os links).
+
+- **Boas-vindas**: proprietário ao criar conta (30 dias de teste, planos) e inquilino quando o proprietário cria o acesso dele (sem a senha — quem passa é o proprietário).
+- **Vencimento/atraso**: lembretes do job diário (3 dias antes, no dia, em atraso) usam template de e-mail próprio; a mensagem curta continua sendo a do WhatsApp na fila.
+- **Comprovante recebido**: inquilino enviou comprovante → proprietário recebe aviso para conferir na conta e confirmar (recibo só depois da confirmação).
+- **Assinatura**: mensalidade gerada (Pix pendente na tela Minha assinatura), comprovante da mensalidade recebido, plano ativado por 30 dias após confirmação do admin e pendência recusada/limpa.
+- Falha de e-mail nunca desfaz a operação já gravada (cadastro, comprovante, ativação); o resultado vai no log e no campo `email_*_enviado` da resposta.
+
+## Cobranças do mês ao abrir o painel
+
+- `GET /api/dashboard` gera, na primeira abertura do mês, a cobrança do **mês atual** dos contratos **assinados** do proprietário logado que já estavam vigentes no dia 1º e continuam vigentes no vencimento. Valor = `valor` atual do contrato, meio Pix, txid se houver chave Pix, evento na timeline. Resposta traz `cobrancas_mes_geradas` e `cobrancas_mes_erro`.
+- **Idempotente**: advisory lock por contrato+mês + checagem de qualquer cobrança já existente no mês (pendente, paga, atrasada ou cancelada) — abrir o painel de novo, ou em duas abas ao mesmo tempo, não duplica nem ressuscita cobrança cancelada.
+- Conservador: contrato que começa ou termina no meio do mês (mês parcial/pro-rata) **não** gera sozinho — continua manual. Admin só olhando o painel não gera cobrança para todos os proprietários (só o dono, ou o modo local aberto). Não envia e-mail/WhatsApp: lembrete continua do job diário. Se a geração falhar, o painel abre mesmo assim (savepoint) e avisa `cobrancas_mes_erro: true`.
+- O botão manual de gerar cobrança do **próximo** mês (`POST /api/pagamentos/gerar-mensais`) continua existindo, agora com o mesmo lock anti-duplicação.
+- O payload do painel traz também `imoveis_detalhe`: 1 card por imóvel do dono (endereço, inquilino, contrato, valor, vencimento e status `atrasado`/`vence_breve`/`a_vencer`/`em_dia`/`vago`), montado de imóvel + contrato assinado mais recente + cobrança em aberto mais antiga. Arquivos estáticos do front são servidos por rota própria: `/estilos.css`, `/layout.js`, `/formularios.js`, `/sw.js`, `/manifest.json`, `/favicon.svg`.
 
 ## Dossiê e recibo
 
@@ -134,7 +159,7 @@ job aparece no Painel em "Lembretes automáticos" e em `GET /api/lembretes`
 
 - Raiz `/` sem login: `index.html` — promessa, benefícios (contrato gov.br, Pix direto sem taxa, vistoria com fotos, login do inquilino, alertas, dossiê), como funciona em 3 passos, planos (Essencial R$ 39,90/mês até 3 imóveis, Profissional R$ 69/mês até 10, Premium R$ 119/mês até 20, 30 dias de teste grátis e mensalidade por Pix direto após confirmação) e botões Começar 30 dias grátis / Entrar (proprietário e inquilino).
 - Raiz `/` com sessão de proprietário: painel (`dashboard.html`); com sessão de inquilino: área dele (`area-inquilino.html`). Login/cadastro/área por link não mudam.
-- `termos.html` e `privacidade.html`: textos simples e honestos de MVP, linkados no rodapé da landing. Sem promessa jurídica; revisar antes de vender para desconhecidos.
+- `termos.html` e `privacidade.html`: textos simples e honestos de MVP, linkados no rodapé da landing. Termos alinhados aos planos atuais (39,90/3, 69/10, 119/20, 30 dias de teste, sem grátis permanente, bloqueio leve); privacidade como está. Sem promessa jurídica; revisar antes de vender para desconhecidos — roteiro de preparação em `docs/revisao-juridica-contrato.md` (checklist, cláusulas a revisar e perguntas para o advogado; não é parecer).
 - Sem migração SQL neste lote.
 
 ## Assinatura / mensalidade do proprietário (Pix direto, sem gateway)

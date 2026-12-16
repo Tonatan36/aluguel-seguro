@@ -31,7 +31,7 @@ def test_raiz_proprietario_logado_vai_ao_painel():
         sess["proprietario_id"] = "prop-1"
     resp = client.get("/")
     assert resp.status_code == 200
-    assert "Painel do mês" in resp.get_data(as_text=True)
+    assert "Como está seu aluguel" in resp.get_data(as_text=True)
 
 
 def test_raiz_inquilino_logado_vai_a_area_dele():

@@ -14,6 +14,8 @@
   button { margin-top: 1.5rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
   nav { margin-top: 2rem; font-size: .95rem; }
   .ok { color: #177245; font-weight: 600; }
+  .campo-status { display: block; font-size: .85rem; color: #555; margin-top: .3rem; min-height: 1em; }
+  input[aria-invalid="true"] { border-color: #c0392b; outline-color: #c0392b; }
 </style>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/estilos.css">
@@ -36,7 +38,7 @@ Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois
   <select id="inquilino" required><option value="">Carregando...</option></select>
 
   <label for="valor">Valor mensal (R$) *</label>
-  <input id="valor" type="number" min="0" step="0.01" required>
+  <input id="valor" type="text" data-mascara="moeda" placeholder="0,00" required>
 
   <div class="linha">
     <div>
@@ -76,7 +78,7 @@ Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois
   <label for="fiador-nome">Fiador — nome (se houver)</label>
   <input id="fiador-nome">
   <div class="linha">
-    <div><label for="fiador-cpf">Fiador — CPF</label><input id="fiador-cpf"></div>
+    <div><label for="fiador-cpf">Fiador — CPF</label><input id="fiador-cpf" data-mascara="cpf" placeholder="000.000.000-00"></div>
     <div><label for="fiador-rg">Fiador — RG</label><input id="fiador-rg"></div>
   </div>
 
@@ -86,8 +88,26 @@ Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois
 
 <nav><a href="/">← Voltar para cadastro de imóvel</a> · <a href="/cadastro-inquilino.html">Cadastro de inquilino →</a></nav>
 
+<script src="/formularios.js"></script>
 <script>
   var API = ''; // mesma origem: funciona no notebook e no deploy
+
+  var F = window.Formularios || null;
+  function parseValorLocal(v) {
+    if (F) return F.parseValor(v);
+    var t = String(v || '').trim();
+    return t.indexOf(',') >= 0 ? parseFloat(t.replace(/\./g, '').replace(',', '.')) : parseFloat(t);
+  }
+  function erroCampo(input, mensagem, statusEl) {
+    if (F) return F.erroNoCampo(input, mensagem, statusEl);
+    if (statusEl) { statusEl.textContent = ' ' + mensagem; statusEl.className = ''; }
+    if (input && input.focus) input.focus();
+    return false;
+  }
+  function cepIncompleto(id) {
+    var v = document.getElementById(id).value.trim();
+    return v !== '' && v.replace(/\D/g, '').length !== 8;
+  }
   function carregar(url, selId, rotulo) {
     return fetch(API + url).then(function (r) { return r.json(); }).then(function (dados) {
       var sel = document.getElementById(selId);
@@ -112,11 +132,24 @@ Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois
   document.getElementById('form-contrato').addEventListener('submit', function (e) {
     e.preventDefault();
     var statusEl = document.getElementById('status');
+    var valorEl = document.getElementById('valor');
+    var valorMensal = parseValorLocal(valorEl.value);
+    var fiadorCpfEl = document.getElementById('fiador-cpf');
+    var inicio = document.getElementById('inicio').value;
+    var fim = document.getElementById('fim').value;
+    var dia = parseInt(document.getElementById('dia').value, 10);
+    var multa = document.getElementById('multa').value;
+    var multaAtraso = document.getElementById('multa-atraso').value;
+    if (isNaN(valorMensal) || valorMensal <= 0) return erroCampo(valorEl, 'Valor mensal inválido. Digite um valor maior que zero, ex.: 1.500,00.', statusEl);
+    if (F && fiadorCpfEl.value.trim() && !F.validarCPF(fiadorCpfEl.value)) return erroCampo(fiadorCpfEl, 'CPF do fiador inválido. Confira os dígitos.', statusEl);
+    if (inicio && fim && fim < inicio) return erroCampo(document.getElementById('fim'), 'A data de fim precisa ser depois da data de início.', statusEl);
+    if (document.getElementById('dia').value && (isNaN(dia) || dia < 1 || dia > 31)) return erroCampo(document.getElementById('dia'), 'Dia do vencimento precisa ser de 1 a 31.', statusEl);
+    if ((multa && (isNaN(parseFloat(multa)) || parseFloat(multa) < 0)) || (multaAtraso && (isNaN(parseFloat(multaAtraso)) || parseFloat(multaAtraso) < 0))) return erroCampo(document.getElementById(multa && parseFloat(multa) < 0 ? 'multa' : 'multa-atraso'), 'Multa inválida. Use um percentual maior ou igual a zero.', statusEl);
     var dados = {
       proprietario_id: document.getElementById('proprietario').value,
       imovel_id: document.getElementById('imovel').value,
       inquilino_id: document.getElementById('inquilino').value,
-      valor: parseFloat(document.getElementById('valor').value),
+      valor: valorMensal,
       inicio: document.getElementById('inicio').value,
       fim: document.getElementById('fim').value,
       multa_pct: parseFloat(document.getElementById('multa').value) || null,

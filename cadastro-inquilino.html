@@ -14,6 +14,8 @@
   button { margin-top: 1.5rem; background: #3b4bd8; color: #fff; border: 0; border-radius: 8px; padding: .7rem 1.4rem; font-size: 1rem; cursor: pointer; }
   nav { margin-top: 2rem; font-size: .95rem; }
   .ok { color: #177245; font-weight: 600; }
+  .campo-status { display: block; font-size: .85rem; color: #555; margin-top: .3rem; min-height: 1em; }
+  input[aria-invalid="true"] { border-color: #c0392b; outline-color: #c0392b; }
 </style>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/estilos.css">
@@ -34,19 +36,19 @@
       <input id="email" name="email" type="email">
     </div>
     <div>
-      <label for="telefone">Telefone</label>
-      <input id="telefone" name="telefone" placeholder="(83) 9 9999-9999">
+      <label for="telefone">Telefone (WhatsApp)</label>
+      <input id="telefone" name="telefone" data-mascara="whatsapp" placeholder="(83) 99999-9999" autocomplete="tel">
     </div>
   </div>
 
   <div class="linha">
     <div>
       <label for="cpf">CPF</label>
-      <input id="cpf" name="cpf" placeholder="000.000.000-00">
+      <input id="cpf" name="cpf" data-mascara="cpf" placeholder="000.000.000-00">
     </div>
     <div>
       <label for="renda">Renda mensal (R$)</label>
-      <input id="renda" name="renda_mensal" type="number" min="0" step="0.01">
+      <input id="renda" name="renda_mensal" type="text" data-mascara="moeda" placeholder="0,00">
     </div>
   </div>
 
@@ -62,8 +64,11 @@
   </div>
   <label for="profissao">Profissão</label>
   <input id="profissao" name="profissao">
+  <label for="cep">CEP (preenche o endereço)</label>
+  <input id="cep" data-mascara="cep" data-viacep-endereco="endereco" data-viacep-status="cep-status" placeholder="00000-000" autocomplete="postal-code">
+  <span class="campo-status" id="cep-status" role="status"></span>
   <label for="endereco">Endereço</label>
-  <input id="endereco" name="endereco">
+  <input id="endereco" name="endereco" placeholder="Rua, número, complemento">
 
   <label for="garantia">Tipo de garantia (só uma por contrato)</label>
   <select id="garantia" name="garantia_tipo">
@@ -83,8 +88,26 @@
 
 <nav><a href="/">← Voltar para cadastro de imóvel</a></nav>
 
+<script src="/formularios.js"></script>
 <script>
   var API = ''; // mesma origem: funciona no notebook e no deploy
+
+  var F = window.Formularios || null;
+  function parseValorLocal(v) {
+    if (F) return F.parseValor(v);
+    var t = String(v || '').trim();
+    return t.indexOf(',') >= 0 ? parseFloat(t.replace(/\./g, '').replace(',', '.')) : parseFloat(t);
+  }
+  function erroCampo(input, mensagem, statusEl) {
+    if (F) return F.erroNoCampo(input, mensagem, statusEl);
+    if (statusEl) { statusEl.textContent = ' ' + mensagem; statusEl.className = ''; }
+    if (input && input.focus) input.focus();
+    return false;
+  }
+  function cepIncompleto(id) {
+    var v = document.getElementById(id).value.trim();
+    return v !== '' && v.replace(/\D/g, '').length !== 8;
+  }
   fetch(API + '/api/health').then(function (r) { return r.json(); }).then(function (j) {
     if (!j.ok) document.getElementById('aviso').textContent = 'Não foi possível conectar: ' + (j.erro || '');
   }).catch(function () {
@@ -94,6 +117,14 @@
   document.getElementById('form-inquilino').addEventListener('submit', function (e) {
     e.preventDefault();
     var statusEl = document.getElementById('status');
+    var telefoneEl = document.getElementById('telefone');
+    var cpfEl = document.getElementById('cpf');
+    var rendaEl = document.getElementById('renda');
+    var rendaValor = parseValorLocal(rendaEl.value);
+    if (F && telefoneEl.value.trim() && !F.validarWhatsApp(telefoneEl.value)) return erroCampo(telefoneEl, 'Telefone/WhatsApp inválido. Use DDD + número, ex.: (83) 99999-9999.', statusEl);
+    if (F && cpfEl.value.trim() && !F.validarCPF(cpfEl.value)) return erroCampo(cpfEl, 'CPF inválido. Confira os dígitos.', statusEl);
+    if (cepIncompleto('cep')) return erroCampo(document.getElementById('cep'), 'CEP incompleto. Complete os 8 dígitos ou apague o CEP.', statusEl);
+    if (rendaEl.value.trim() && (isNaN(rendaValor) || rendaValor < 0)) return erroCampo(rendaEl, 'Renda mensal inválida. Digite um valor em reais, ex.: 2.500,00.', statusEl);
     var dados = {
       nome: document.getElementById('nome').value.trim(),
       email: document.getElementById('email').value.trim(),
@@ -103,7 +134,7 @@
       estado_civil: document.getElementById('estado').value.trim(),
       profissao: document.getElementById('profissao').value.trim(),
       endereco: document.getElementById('endereco').value.trim(),
-      renda_mensal: parseFloat(document.getElementById('renda').value) || null,
+      renda_mensal: rendaValor || null,
       garantia_tipo: document.getElementById('garantia').value,
       garantia_detalhe: document.getElementById('garantia-detalhe').value.trim()
     };

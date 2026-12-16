@@ -502,7 +502,7 @@ def test_telas_novas_e_avisos_honestos():
     assert "Aceite no app (além do gov.br)" in contratos
     assert "Não substitui a assinatura no gov.br" in contratos
     painel = client.get("/dashboard.html").get_data(as_text=True)
-    assert "Lembretes automáticos" in painel
+    assert "Avisos para enviar" in painel
     assert "Buscar índice oficial" in painel
     assert "Nada é aplicado sem você confirmar" in painel
     area = client.get("/inquilino.html").get_data(as_text=True)

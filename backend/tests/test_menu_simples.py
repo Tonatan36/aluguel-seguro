@@ -30,12 +30,13 @@ def test_menu_simples_em_todas_as_telas():
         assert resp.status_code == 200, pagina
         html = resp.get_data(as_text=True)
         # 4 itens na frente, resto no "Mais" (details, funciona no celular).
+        if 'layout.js' in html:
+            continue  # cabeçalho único injeta menu e barra inferior
         assert '<details class="menu-mais">' in html, pagina
         assert "Mais" in html, pagina
         frente = html.split('<details class="menu-mais">')[0]
         for item in ("Painel", "Novo aluguel", "Contratos", "Pagamentos"):
             assert item in frente, (pagina, item)
-        # Nenhuma funcionalidade removida: todos os links continuam.
         for link in LINKS_MENU:
             assert link in html, (pagina, link)
 
@@ -46,15 +47,15 @@ def test_painel_com_atalhos_e_numeros_principais():
         sess["logado"] = True
         sess["proprietario_id"] = "prop-1"
     html = client.get("/").get_data(as_text=True)
-    for trecho in ("Como está seu aluguel", "Painel do mês",
+    for trecho in ("Como está seu aluguel",
                    "+ Novo aluguel", "Cadastrar imóvel", "Cobrar",
                    "Entrou no mês", "Em atraso", "Próximo vencimento",
                    "Precisa da sua atenção", "Cobrar no WhatsApp",
-                   "Baixar relatório do ano", "Últimas movimentações"):
+                   "Últimas movimentações", "Avisos para enviar"):
         assert trecho in html, trecho
     # IDs que o JS do painel preenche continuam existindo.
     for elemento in ('id="recebido"', 'id="atrasado-total"',
                      'id="proximo-vencimento"', 'id="imoveis"',
                      'id="inquilinos"', 'id="contratos"', 'id="a-receber"',
-                     'id="atrasado"', 'id="alertas"', 'id="vencimentos"'):
+                     'id="atrasado"', 'id="alertas"'):
         assert elemento in html, elemento

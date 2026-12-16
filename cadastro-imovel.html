@@ -15,6 +15,8 @@
   #timeline { margin-top: 2rem; }
   #timeline li { margin-bottom: .4rem; }
   .ok { color: #177245; font-weight: 600; }
+  .campo-status { display: block; font-size: .85rem; color: #555; margin-top: .3rem; min-height: 1em; }
+  input[aria-invalid="true"] { border-color: #c0392b; outline-color: #c0392b; }
 </style>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/estilos.css">
@@ -32,6 +34,10 @@
     <option value="">Selecione</option>
   </select>
 
+  <label for="cep">CEP (preenche endereço, cidade e UF)</label>
+  <input id="cep" data-mascara="cep" data-viacep-endereco="endereco" data-viacep-cidade="cidade" data-viacep-uf="uf" data-viacep-status="cep-status" placeholder="00000-000" autocomplete="postal-code">
+  <span class="campo-status" id="cep-status" role="status"></span>
+
   <label for="endereco">Endereço *</label>
   <input id="endereco" name="endereco" required placeholder="Rua, número, complemento">
 
@@ -47,7 +53,7 @@
   </div>
 
   <label for="valor">Valor do aluguel (R$) *</label>
-  <input id="valor" name="valor_aluguel" type="number" min="0" step="0.01" required>
+  <input id="valor" name="valor_aluguel" type="text" data-mascara="moeda" placeholder="0,00" required>
 
   <div class="linha">
     <div>
@@ -91,8 +97,26 @@
   </ul>
 </section>
 
+<script src="/formularios.js"></script>
 <script>
   var API = ''; // mesma origem: funciona no notebook e no deploy
+
+  var F = window.Formularios || null;
+  function parseValorLocal(v) {
+    if (F) return F.parseValor(v);
+    var t = String(v || '').trim();
+    return t.indexOf(',') >= 0 ? parseFloat(t.replace(/\./g, '').replace(',', '.')) : parseFloat(t);
+  }
+  function erroCampo(input, mensagem, statusEl) {
+    if (F) return F.erroNoCampo(input, mensagem, statusEl);
+    if (statusEl) { statusEl.textContent = ' ' + mensagem; statusEl.className = ''; }
+    if (input && input.focus) input.focus();
+    return false;
+  }
+  function cepIncompleto(id) {
+    var v = document.getElementById(id).value.trim();
+    return v !== '' && v.replace(/\D/g, '').length !== 8;
+  }
   var lista = document.getElementById('eventos');
   var statusEl = document.getElementById('status');
 
@@ -121,12 +145,18 @@
 
   document.getElementById('form-imovel').addEventListener('submit', function (e) {
     e.preventDefault();
+    var valorEl = document.getElementById('valor');
+    var ufEl = document.getElementById('uf');
+    var valorAluguel = parseValorLocal(valorEl.value);
+    if (cepIncompleto('cep')) return erroCampo(document.getElementById('cep'), 'CEP incompleto. Complete os 8 dígitos ou apague o CEP.', statusEl);
+    if (isNaN(valorAluguel) || valorAluguel <= 0) return erroCampo(valorEl, 'Valor do aluguel inválido. Digite um valor maior que zero, ex.: 1.500,00.', statusEl);
+    if (ufEl.value.trim() && !/^[A-Za-z]{2}$/.test(ufEl.value.trim())) return erroCampo(ufEl, 'UF inválida. Use a sigla com 2 letras, ex.: PB.', statusEl);
     var dados = {
       proprietario_id: document.getElementById('proprietario').value,
       endereco: document.getElementById('endereco').value.trim(),
       cidade: document.getElementById('cidade').value.trim(),
-      uf: document.getElementById('uf').value.trim(),
-      valor_aluguel: parseFloat(document.getElementById('valor').value),
+      uf: document.getElementById('uf').value.trim().toUpperCase(),
+      valor_aluguel: valorAluguel,
       quartos: parseInt(document.getElementById('quartos').value || '0', 10) || null,
       vagas: parseInt(document.getElementById('vagas').value || '0', 10) || null,
       fotos_url: document.getElementById('fotos').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean)

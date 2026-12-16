@@ -7,6 +7,7 @@ de banco devolvem erro explicando o que falta.
 """
 import calendar
 import hashlib
+import hmac
 import io
 import logging
 import math
@@ -14,8 +15,9 @@ import os
 import re
 import threading
 import time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 
 import psycopg2
 import psycopg2.extras
@@ -30,6 +32,13 @@ import qrcode
 
 from aceite import TEXTO_ACEITE, hash_contrato, mascarar_cpf, validar_aceite
 from analise import DECISAO_ROTULOS, normalizar_analise, resumo_risco
+from arquivos import (
+    gerar_nome_arquivo,
+    mime_de_nome,
+    validar_upload,
+    validar_urls_fotos,
+)
+import emails as templates_email
 from asaas import buscar_pix_qrcode, criar_cliente, criar_cobranca  # noqa: F401 - Asaas é opcional (aluguel)
 from assinatura import (
     PLANOS,
@@ -54,7 +63,7 @@ from lembretes import (
 from pdf_contrato import gerar_pdf_contrato
 from pix import gerar_copia_e_cola, gerar_txid
 from recibo import gerar_pdf_recibo
-from storage import r2_ativo, salvar_arquivo, url_publica
+from storage import r2_ativo, salvar_arquivo, url_assinada_r2
 
 logging.basicConfig(
     level=logging.INFO,
@@ -150,15 +159,213 @@ def _proteger():
             return jsonify({"erro": "Faça login primeiro"}), 401
 
 
+def _link_app(caminho):
+    """URL pública do app para e-mails, ou None sem APP_BASE_URL."""
+    base = (os.environ.get("APP_BASE_URL") or "").strip().rstrip("/")
+    return f"{base}{caminho}" if base else None
+
+
+def _enviar_email_sistema(evento, destinatario, nome_destinatario, template):
+    """Envia e-mail de evento do sistema, sem fingir e sem quebrar a rota.
+
+    Só sai com Brevo/Resend + EMAIL_FROM (ver lembretes.enviar_email);
+    sem provedor devolve False e nenhuma chamada de rede é feita.
+    Falha de e-mail nunca desfaz o evento já gravado (cadastro,
+    comprovante, assinatura): devolve False e registra no log.
+    """
+    try:
+        ok, detalhe = enviar_email(
+            destinatario, nome_destinatario,
+            template["assunto"], template["texto"])
+    except Exception:  # noqa: BLE001 - e-mail é aviso, não a operação
+        logger.exception("[email] evento %s falhou ao enviar", evento)
+        return False
+    logger.info("[email] evento %s enviado=%s detalhe=%s",
+                evento, ok, detalhe)
+    return bool(ok)
+
+
+# --- Arquivos seguros: download só autenticado/dono ou link assinado ---
+# Uploads têm nome aleatório (arquivos.gerar_nome_arquivo) e nenhuma URL
+# pública. Esta rota confere no banco a quem o arquivo pertence:
+# proprietário dono do contrato/imóvel/assinatura, inquilino do contrato
+# ou admin (login APP_PASSWORD). A área do inquilino por link (sem
+# login) recebe da API um link assinado temporário (HMAC + validade),
+# gerado só para o PDF do contrato daquele link.
+
+def _assinatura_download(nome, expira):
+    chave = app.secret_key
+    if isinstance(chave, str):
+        chave = chave.encode("utf-8")
+    mensagem = f"download:{nome}:{expira}".encode("utf-8")
+    return hmac.new(chave, mensagem, hashlib.sha256).hexdigest()
+
+
+def _link_download_assinado(nome, horas=24):
+    expira = int(time.time()) + horas * 3600
+    return (f"/uploads/{nome}?exp={expira}"
+            f"&assinatura={_assinatura_download(nome, expira)}")
+
+
+def _download_assinado_valido(nome):
+    try:
+        expira = int(request.args.get("exp") or 0)
+    except (TypeError, ValueError):
+        return False
+    assinatura = request.args.get("assinatura") or ""
+    if expira < int(time.time()) or not assinatura:
+        return False
+    return hmac.compare_digest(assinatura,
+                               _assinatura_download(nome, expira))
+
+
+def _nome_arquivo_de_url(url):
+    """Nome interno de uma referência /uploads/... ou URL antiga do R2.
+
+    Devolve None para URL externa colada pelo usuário (foto hospedada
+    fora), que continua sendo exibida como está.
+    """
+    if not isinstance(url, str) or not url.strip():
+        return None
+    texto = url.strip()
+    base_r2 = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
+    if base_r2 and texto.startswith(base_r2 + "/"):
+        nome = texto[len(base_r2) + 1:].split("?")[0]
+        return secure_filename(nome) or None
+    # Domínio público padrão do R2 (pub-<id>.r2.dev), mesmo sem a
+    # variável no ambiente: é referência antiga nossa, não foto externa.
+    partes = urlparse(texto)
+    if partes.hostname and re.fullmatch(r"pub-[a-z0-9]+\.r2\.dev",
+                                         partes.hostname):
+        nome = partes.path.rsplit("/", 1)[-1]
+        return secure_filename(nome) or None
+    caminho = urlparse(texto).path if "://" in texto else texto.split("?")[0]
+    if "/uploads/" in caminho:
+        nome = caminho.rsplit("/uploads/", 1)[1]
+        if nome and "/" not in nome:
+            return secure_filename(nome) or None
+    return None
+
+
+def _referencia_interna_arquivo(url):
+    """Reescreve URL antiga (R2 público) para a rota autenticada."""
+    nome = _nome_arquivo_de_url(url)
+    return f"/uploads/{nome}" if nome else url
+
+
+def _arquivo_pertence(cur, nome, dono=None, inquilino_id=None):
+    """True se o arquivo é do proprietário/inquilino informado.
+
+    Procura a referência do nome em comprovantes de pagamento, PDF
+    assinado do contrato, fotos de vistoria/imóvel e comprovante da
+    assinatura — sempre amarrado ao dono ou ao inquilino do contrato.
+    """
+    padrao = "%/" + nome.replace("\\", "\\\\").replace("%", "\\%") \
+        .replace("_", "\\_")
+    referencia = f"/uploads/{nome}"
+    if dono:
+        consultas = [
+            ("select 1 from pagamentos p join contratos c "
+             "on c.id = p.contrato_id where p.comprovante_nome=%s "
+             "and c.proprietario_id=%s limit 1", (nome, dono)),
+            ("select 1 from contratos where proprietario_id=%s "
+             "and (pdf_url=%s or pdf_url like %s escape '\\') limit 1",
+             (dono, referencia, padrao)),
+            ("select 1 from vistorias v join contratos c "
+             "on c.id = v.contrato_id where c.proprietario_id=%s and "
+             "exists (select 1 from unnest(coalesce(v.fotos_url, '{}')) "
+             "as u where u=%s or u like %s escape '\\') limit 1",
+             (dono, referencia, padrao)),
+            ("select 1 from imoveis where proprietario_id=%s and "
+             "exists (select 1 from unnest(coalesce(fotos_url, '{}')) "
+             "as u where u=%s or u like %s escape '\\') limit 1",
+             (dono, referencia, padrao)),
+        ]
+        for sql, args in consultas:
+            cur.execute(sql, args)
+            if cur.fetchone():
+                return True
+        # Comprovante da mensalidade: colunas só existem após a 006.
+        if _colunas_assinatura_existem(cur):
+            cur.execute(
+                "select 1 from proprietarios where id=%s "
+                "and assinatura_comprovante_nome=%s limit 1",
+                (dono, nome))
+            if cur.fetchone():
+                return True
+        return False
+    if inquilino_id:
+        consultas = [
+            ("select 1 from contratos where inquilino_id=%s "
+             "and (pdf_url=%s or pdf_url like %s escape '\\') limit 1",
+             (inquilino_id, referencia, padrao)),
+            ("select 1 from pagamentos p join contratos c "
+             "on c.id = p.contrato_id where p.comprovante_nome=%s "
+             "and c.inquilino_id=%s limit 1", (nome, inquilino_id)),
+            ("select 1 from vistorias v join contratos c "
+             "on c.id = v.contrato_id where c.inquilino_id=%s and "
+             "exists (select 1 from unnest(coalesce(v.fotos_url, '{}')) "
+             "as u where u=%s or u like %s escape '\\') limit 1",
+             (inquilino_id, referencia, padrao)),
+        ]
+        for sql, args in consultas:
+            cur.execute(sql, args)
+            if cur.fetchone():
+                return True
+    return False
+
+
 @app.get("/uploads/<nome>")
 def servir_upload(nome):
-    # Como anexo: um arquivo .html/.svg enviado não vira XSS na origem do app.
+    """Download de arquivo enviado: só dono/inquilino/admin/assinado.
+
+    Sem sessão e sem link assinado válido: 401, mesmo que o arquivo
+    exista. Com sessão de outro proprietário/inquilino: 403. No modo
+    local aberto (sem APP_PASSWORD) mantém o comportamento local.
+    Com R2 privado, redireciona para URL assinada de 1 hora — gerada
+    só depois desta checagem.
+    """
     nome = secure_filename(nome)
-    if r2_ativo() and not (UPLOADS / nome).exists():
+    if not nome:
+        return jsonify({"erro": "Arquivo não encontrado"}), 404
+    autorizado = _download_assinado_valido(nome)
+    if not autorizado and not os.environ.get("APP_PASSWORD", "").strip():
+        autorizado = True  # modo local aberto, sem login configurado
+    if not autorizado and _logado_admin():
+        autorizado = True  # admin (APP_PASSWORD) opera o app inteiro
+    if not autorizado:
+        dono = _dono_id()
+        inquilino_id = _inquilino_sessao_id()
+        if not dono and not inquilino_id:
+            return jsonify({"erro": "Faça login para baixar este arquivo"}), 401
+        try:
+            with get_conn() as conn:
+                with conn.cursor() as cur:
+                    autorizado = _arquivo_pertence(
+                        cur, nome, dono=dono, inquilino_id=inquilino_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("erro: %s", exc)
+            return jsonify({"erro": "Erro interno, tente novamente"}), 500
+        if not autorizado:
+            return _sem_acesso()
+    caminho = UPLOADS / nome
+    if caminho.is_file():
+        mime = mime_de_nome(nome)
+        # Inline só para tipos validados no upload (pdf/imagem); o resto
+        # (legado) vai como anexo. Nosniff + CSP sandbox impedem que um
+        # arquivo disfarçado vire HTML/JS na origem do app.
+        resposta = send_from_directory(
+            str(UPLOADS), nome, mimetype=mime,
+            as_attachment=mime == "application/octet-stream")
+        resposta.headers["X-Content-Type-Options"] = "nosniff"
+        resposta.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        resposta.headers["Cache-Control"] = "private, no-store"
+        return resposta
+    if r2_ativo():
         from flask import redirect
 
-        return redirect(url_publica(nome))
-    return send_from_directory(str(UPLOADS), nome, as_attachment=True)
+        return redirect(url_assinada_r2(nome))
+    return jsonify({"erro": "Arquivo não encontrado"}), 404
 
 
 _POOL = None
@@ -345,7 +552,13 @@ def cadastro():
         session.pop("inquilino_logado", None); session.pop("inquilino_id", None)
         session["logado"] = True
         session["proprietario_id"] = str(proprietario["id"])
-        return jsonify({"ok": True, "id": str(proprietario["id"])}), 201
+        email_enviado = _enviar_email_sistema(
+            "boas_vindas_proprietario", email, nome,
+            templates_email.boas_vindas_proprietario(
+                nome, link_app=_link_app("/login.html")))
+        return jsonify({"ok": True, "id": str(proprietario["id"]),
+                        "email_boas_vindas_enviado": email_enviado,
+                        "email_configurado": provedor_email() is not None}), 201
     except Exception as exc:  # noqa: BLE001
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
@@ -669,6 +882,12 @@ def assinar_plano():
                 )
                 atualizada = cur.fetchone()
             conn.commit()
+        email_enviado = _enviar_email_sistema(
+            "assinatura_pendente", linha.get("email"), linha.get("nome"),
+            templates_email.assinatura_pendente(
+                linha.get("nome"), PLANOS[plano]["nome"],
+                PLANOS[plano]["preco"],
+                link_assinatura=_link_app("/assinatura.html")))
         return jsonify({
             "ok": True,
             "plano_pendente": plano,
@@ -676,6 +895,7 @@ def assinar_plano():
             "txid": txid,
             "copia_e_cola": _copia_e_cola_assinatura(atualizada),
             "qr_url": "/api/assinatura/pix/qr.png",
+            "email_enviado": email_enviado,
             "mensagem": "Pague o Pix da mensalidade pelo QR Code ou Copia e Cola "
                         "e envie o comprovante aqui. O plano ativa por 30 dias "
                         "depois da confirmação.",
@@ -717,13 +937,17 @@ def comprovante_assinatura():
     arquivo = request.files.get("comprovante")
     if not arquivo or not arquivo.filename:
         return jsonify({"erro": "Envie o arquivo do comprovante"}), 400
-    if "." not in arquivo.filename or arquivo.filename.rsplit(".", 1)[1].lower() not in ("pdf", "jpg", "jpeg", "png"):
-        return jsonify({"erro": "Comprovante precisa ser PDF ou imagem (jpg/png)"}), 400
     try:
         conteudo = arquivo.read()
+        # Extensão + magic bytes: arquivo disfarçado é recusado, e o
+        # nome gravado é aleatório (sem ID do proprietário nem original).
+        extensao, tipo = validar_upload(
+            arquivo.filename, conteudo, {"pdf", "jpg", "png"})
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    try:
         hash_comprovante = hashlib.sha256(conteudo).hexdigest()
-        nome_seguro = f"assinatura-{dono}-{secure_filename(arquivo.filename)}"
-        tipo = "application/pdf" if nome_seguro.lower().endswith(".pdf") else "image/jpeg"
+        nome_seguro = gerar_nome_arquivo("assinatura-comprovante", extensao)
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 linha = _linha_assinatura(cur, dono)
@@ -738,7 +962,15 @@ def comprovante_assinatura():
                     (hash_comprovante, nome_seguro, dono),
                 )
             conn.commit()
+        plano = linha["plano_pendente"]
+        email_enviado = _enviar_email_sistema(
+            "assinatura_comprovante_recebido",
+            linha.get("email"), linha.get("nome"),
+            templates_email.assinatura_comprovante_recebido(
+                linha.get("nome"), PLANOS[plano]["nome"],
+                PLANOS[plano]["preco"]))
         return jsonify({"ok": True, "hash": hash_comprovante,
+                        "email_enviado": email_enviado,
                         "mensagem": "Comprovante enviado. O plano ativa por 30 dias "
                                     "depois da confirmação."})
     except Exception as exc:  # noqa: BLE001
@@ -819,8 +1051,14 @@ def admin_confirmar_assinatura(proprietario_id):
                     (plano, vencimento, proprietario_id),
                 )
             conn.commit()
+        email_enviado = _enviar_email_sistema(
+            "assinatura_ativada", linha.get("email"), linha.get("nome"),
+            templates_email.assinatura_ativada(
+                linha.get("nome"), PLANOS[plano]["nome"], vencimento,
+                link_assinatura=_link_app("/assinatura.html")))
         return jsonify({"ok": True, "plano": plano,
                         "proximo_vencimento": vencimento.isoformat(),
+                        "email_enviado": email_enviado,
                         "mensagem": f"Plano {PLANOS[plano]['nome']} ativo até "
                                     f"{vencimento.isoformat()}."})
     except Exception as exc:  # noqa: BLE001
@@ -837,6 +1075,7 @@ def admin_recusar_assinatura(proprietario_id):
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 if not _colunas_assinatura_existem(cur):
                     return jsonify({"erro": "Migração 006 pendente"}), 409
+                linha = _linha_assinatura(cur, proprietario_id)
                 cur.execute(
                     "update proprietarios set plano_pendente=null, assinatura_txid=null, "
                     "assinatura_comprovante_hash=null, assinatura_comprovante_nome=null, "
@@ -846,8 +1085,17 @@ def admin_recusar_assinatura(proprietario_id):
                 if not cur.fetchone():
                     return jsonify({"erro": "Proprietário não encontrado"}), 404
             conn.commit()
-        return jsonify({"ok": True, "mensagem": "Pendência limpa. O proprietário "
-                                                 "pode gerar um Pix novo."})
+        email_enviado = False
+        if linha and linha.get("plano_pendente") in PLANOS:
+            email_enviado = _enviar_email_sistema(
+                "assinatura_recusada", linha.get("email"), linha.get("nome"),
+                templates_email.assinatura_recusada(
+                    linha.get("nome"),
+                    PLANOS[linha["plano_pendente"]]["nome"],
+                    link_assinatura=_link_app("/assinatura.html")))
+        return jsonify({"ok": True, "email_enviado": email_enviado,
+                        "mensagem": "Pendência limpa. O proprietário "
+                                    "pode gerar um Pix novo."})
     except Exception as exc:  # noqa: BLE001
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
@@ -894,8 +1142,10 @@ def definir_acesso_inquilino(inquilino_id):
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("select id from inquilinos where id=%s", (inquilino_id,))
-                if not cur.fetchone():
+                cur.execute("select id, nome from inquilinos where id=%s",
+                            (inquilino_id,))
+                inquilino = cur.fetchone()
+                if not inquilino:
                     return jsonify({"erro": "Inquilino não encontrado"}), 404
                 if dono:
                     cur.execute(
@@ -915,7 +1165,14 @@ def definir_acesso_inquilino(inquilino_id):
                     (email, generate_password_hash(senha), inquilino_id),
                 )
             conn.commit()
-        return jsonify({"ok": True, "email": email})
+        # Boas-vindas sem a senha: o proprietário passa a senha inicial.
+        email_enviado = _enviar_email_sistema(
+            "boas_vindas_inquilino", email, inquilino.get("nome"),
+            templates_email.boas_vindas_inquilino(
+                inquilino.get("nome"),
+                link_login=_link_app("/login-inquilino.html")))
+        return jsonify({"ok": True, "email": email,
+                        "email_boas_vindas_enviado": email_enviado})
     except Exception as exc:  # noqa: BLE001
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
@@ -1069,6 +1326,12 @@ def area_inquilino(contrato_id):
                         pag["valor"], pag["vencimento"], pag["status"],
                         contrato.get("multa_atraso_pct")))
         contrato.pop("multa_atraso_pct", None)
+        # PDF assinado não é público: nesta área por link (sem login),
+        # devolve link assinado temporário só deste contrato. Recarregar
+        # a página gera um link novo quando o anterior expirar.
+        nome_pdf = _nome_arquivo_de_url(contrato.get("pdf_url"))
+        if nome_pdf:
+            contrato["pdf_url"] = _link_download_assinado(nome_pdf)
         return jsonify({"contrato": contrato, "pagamentos": pagamentos})
     except Exception as exc:  # noqa: BLE001
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
@@ -1231,9 +1494,19 @@ def _processar_lembretes(cur, hoje=None):
         detalhe = None
         enviado_em_sql = "null"
         if status == "tentar_email":
+            # E-mail usa template próprio (vencimento/atraso); a
+            # mensagem curta acima continua sendo a do WhatsApp.
+            if tipo == "atraso":
+                template = templates_email.atraso_inquilino(
+                    row.get("inquilino_nome"), row["valor"],
+                    row["vencimento"], link_area=link_area)
+            else:
+                template = templates_email.vencimento_inquilino(
+                    tipo, row.get("inquilino_nome"), row["valor"],
+                    row["vencimento"], link_area=link_area)
             ok, detalhe = enviar_email(
                 row.get("inquilino_email"), row.get("inquilino_nome"),
-                rotulo_tipo(tipo) + " — Aluguel Seguro", mensagem)
+                template["assunto"], template["texto"])
             if ok:
                 status = "enviado_email"
                 enviado_em_sql = "now()"
@@ -1544,6 +1817,10 @@ def criar_imovel():
     fotos = dados.get("fotos_url") or []
     if isinstance(fotos, str):
         fotos = [f.strip() for f in fotos.splitlines() if f.strip()]
+    try:
+        fotos = validar_urls_fotos(fotos)
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
 
     try:
         with get_conn() as conn:
@@ -2296,6 +2573,15 @@ def gerar_mensais():
                 contratos = cur.fetchall()
                 criadas = []
                 for contrato in contratos:
+                    vencimento = _vencimento_proximo_mes(contrato.get("dia_vencimento"))
+                    # Lock por contrato+mês: dois cliques/aberturas ao
+                    # mesmo tempo não duplicam a cobrança (idempotente
+                    # mesmo sem unique no banco).
+                    cur.execute(
+                        "select pg_advisory_xact_lock(hashtext(%s))",
+                        (f"cobranca-mes:{contrato['id']}:"
+                         f"{vencimento.year}-{vencimento.month:02d}",),
+                    )
                     cur.execute(
                         "select 1 from pagamentos where contrato_id=%s "
                         "and date_trunc('month', vencimento) = date_trunc('month', current_date + interval '1 month')",
@@ -2303,7 +2589,6 @@ def gerar_mensais():
                     )
                     if cur.fetchone():
                         continue
-                    vencimento = _vencimento_proximo_mes(contrato.get("dia_vencimento"))
                     cur.execute(
                         "insert into pagamentos (contrato_id, vencimento, valor, meio) "
                         "values (%s, %s, %s, 'pix') returning id",
@@ -2344,33 +2629,56 @@ def gerar_mensais():
 
 @app.post("/api/pagamentos/<pagamento_id>/comprovante")
 def enviar_comprovante(pagamento_id):
-    """Comprovante pelo proprietário logado (passa pelo _proteger)."""
-    return _enviar_comprovante(pagamento_id)
+    """Comprovante pelo proprietário logado (só do contrato dele)."""
+    return _enviar_comprovante(pagamento_id, exigir_dono=True)
 
 
-def _enviar_comprovante(pagamento_id):
-    """Lógica compartilhada do upload de comprovante (proprietário e inquilino)."""
+def _enviar_comprovante(pagamento_id, exigir_dono=False):
+    """Upload de comprovante (proprietário dono ou inquilino do contrato).
+
+    Extensão + magic bytes validados, nome aleatório, hash SHA-256
+    guardado. Quando quem envia é o inquilino, o proprietário recebe
+    e-mail de aviso (só com Brevo/Resend configurado; sem provedor,
+    ``email_proprietario_enviado`` volta false, sem fingir).
+    """
     arquivo = request.files.get("comprovante")
     if not arquivo or not arquivo.filename:
         return jsonify({"erro": "Envie o arquivo do comprovante"}), 400
-    if "." not in arquivo.filename or arquivo.filename.rsplit(".", 1)[1].lower() not in ("pdf", "jpg", "jpeg", "png"):
-        return jsonify({"erro": "Comprovante precisa ser PDF ou imagem (jpg/png)"}), 400
     try:
         conteudo = arquivo.read()
+        extensao, tipo = validar_upload(
+            arquivo.filename, conteudo, {"pdf", "jpg", "png"})
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    dono = _dono_id()
+    try:
         hash_comprovante = hashlib.sha256(conteudo).hexdigest()
-        nome_seguro = f"{pagamento_id}-{secure_filename(arquivo.filename)}"
-        tipo = "application/pdf" if nome_seguro.lower().endswith(".pdf") else "image/jpeg"
-        salvar_arquivo(nome_seguro, conteudo, tipo)
+        nome_seguro = gerar_nome_arquivo("comprovante", extensao)
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
-                    "update pagamentos set comprovante_hash=%s, comprovante_nome=%s "
-                    "where id=%s returning id, contrato_id, valor",
-                    (hash_comprovante, nome_seguro, pagamento_id),
+                    "select p.id, p.contrato_id, p.valor, p.vencimento, "
+                    "c.proprietario_id, pr.nome as proprietario_nome, "
+                    "pr.email as proprietario_email, "
+                    "i.nome as inquilino_nome "
+                    "from pagamentos p join contratos c on c.id = p.contrato_id "
+                    "left join proprietarios pr on pr.id = c.proprietario_id "
+                    "left join inquilinos i on i.id = c.inquilino_id "
+                    "where p.id=%s",
+                    (pagamento_id,),
                 )
                 row = cur.fetchone()
                 if not row:
                     return jsonify({"erro": "Pagamento não encontrado"}), 404
+                if exigir_dono and dono and \
+                        str(row["proprietario_id"]) != str(dono):
+                    return _sem_acesso()
+                salvar_arquivo(nome_seguro, conteudo, tipo)
+                cur.execute(
+                    "update pagamentos set comprovante_hash=%s, comprovante_nome=%s "
+                    "where id=%s",
+                    (hash_comprovante, nome_seguro, pagamento_id),
+                )
                 cur.execute(
                     "insert into eventos_timeline "
                     "(contrato_id, tipo, descricao, ator) "
@@ -2381,7 +2689,20 @@ def _enviar_comprovante(pagamento_id):
                     ),
                 )
             conn.commit()
-        return jsonify({"ok": True, "hash": hash_comprovante})
+        email_enviado = False
+        # Avisa o proprietário só quando quem enviou não foi ele/admin.
+        if not exigir_dono and not _logado_admin():
+            email_enviado = _enviar_email_sistema(
+                "comprovante_recebido",
+                row.get("proprietario_email"),
+                row.get("proprietario_nome"),
+                templates_email.comprovante_recebido_proprietario(
+                    row.get("proprietario_nome"),
+                    row.get("inquilino_nome"), row["valor"],
+                    row["vencimento"],
+                    link_painel=_link_app("/pagamentos.html")))
+        return jsonify({"ok": True, "hash": hash_comprovante,
+                        "email_proprietario_enviado": email_enviado})
     except Exception as exc:  # noqa: BLE001
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
@@ -2432,7 +2753,15 @@ def listar_vistorias():
                         "realizada_em, criada_em from vistorias "
                         "order by criada_em desc limit 50"
                     )
-                return jsonify(cur.fetchall())
+                vistorias = cur.fetchall()
+                # Foto antiga com URL pública do R2 volta para a rota
+                # autenticada /uploads/...; URL externa colada fica.
+                for vistoria in vistorias:
+                    if vistoria.get("fotos_url"):
+                        vistoria["fotos_url"] = [
+                            _referencia_interna_arquivo(u)
+                            for u in vistoria["fotos_url"]]
+                return jsonify(vistorias)
     except Exception as exc:  # noqa: BLE001
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
@@ -2447,6 +2776,10 @@ def criar_vistoria():
     fotos = dados.get("fotos_url") or []
     if isinstance(fotos, str):
         fotos = [f.strip() for f in fotos.splitlines() if f.strip()]
+    try:
+        fotos = validar_urls_fotos(fotos)
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -2495,14 +2828,26 @@ def enviar_fotos_vistoria(vistoria_id):
                     dono_contrato = _dono_do_contrato(cur, vistoria["contrato_id"])
                     if dono_contrato is None or str(dono_contrato) != str(dono):
                         return _sem_acesso()
-        urls = []
+        # Valida TODAS as fotos (extensão + magic bytes) antes de
+        # salvar qualquer uma: lote com arquivo disfarçado não grava
+        # metade nem deixa arquivo órfão.
+        validadas = []
         for arquivo in arquivos:
             if not arquivo.filename:
                 continue
-            if "." not in arquivo.filename or arquivo.filename.rsplit(".", 1)[1].lower() not in ("jpg", "jpeg", "png", "webp"):
-                return jsonify({"erro": "Foto precisa ser imagem (jpg/png/webp)"}), 400
-            nome = f"{vistoria_id}-{secure_filename(arquivo.filename)}"
-            urls.append(salvar_arquivo(nome, arquivo.read(), "image/jpeg"))
+            conteudo = arquivo.read()
+            try:
+                extensao, tipo = validar_upload(
+                    arquivo.filename, conteudo, {"jpg", "png", "webp"})
+            except ValueError as exc:
+                return jsonify({"erro": f"Uma das fotos: {exc}"}), 400
+            validadas.append((conteudo, extensao, tipo))
+        if not validadas:
+            return jsonify({"erro": "Envie ao menos uma foto"}), 400
+        urls = []
+        for conteudo, extensao, tipo in validadas:
+            nome = gerar_nome_arquivo("foto-vistoria", extensao)
+            urls.append(salvar_arquivo(nome, conteudo, tipo))
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
@@ -2522,13 +2867,16 @@ def enviar_fotos_vistoria(vistoria_id):
 def enviar_assinatura(contrato_id):
     arquivo = request.files.get("pdf_assinado")
     codigo = (request.form.get("govbr_codigo") or "").strip()
-    if not arquivo or not arquivo.filename.lower().endswith(".pdf"):
+    if not arquivo or not arquivo.filename:
         return jsonify({"erro": "Envie o PDF assinado no gov.br"}), 400
     dono = _dono_id()
     try:
         conteudo_pdf = arquivo.read()
-        if not conteudo_pdf.startswith(b"%PDF"):
-            return jsonify({"erro": "O arquivo não é um PDF válido"}), 400
+        try:
+            extensao, tipo = validar_upload(
+                arquivo.filename, conteudo_pdf, {"pdf"})
+        except ValueError as exc:
+            return jsonify({"erro": str(exc)}), 400
         # Checagem de dono antes de salvar o PDF.
         if dono:
             with get_conn() as conn:
@@ -2538,8 +2886,10 @@ def enviar_assinatura(contrato_id):
                         return jsonify({"erro": "Contrato não encontrado"}), 404
                     if str(dono_contrato) != str(dono):
                         return _sem_acesso()
-        nome = f"contrato-{contrato_id[:8]}-assinado.pdf"
-        url_pdf = salvar_arquivo(nome, conteudo_pdf, "application/pdf")
+        # Nome aleatório: o PDF assinado não fica em URL adivinhável
+        # (antes era contrato-<8 chars do id>-assinado.pdf, público).
+        nome = gerar_nome_arquivo("contrato-assinado", extensao)
+        url_pdf = salvar_arquivo(nome, conteudo_pdf, tipo)
         with get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -2657,6 +3007,166 @@ def baixar_dossie_contrato(contrato_id):
         logger.exception("erro: %s", exc); return jsonify({"erro": "Erro interno, tente novamente"}), 500
 
 
+def _vencimento_no_mes(ano, mes, dia_vencimento):
+    """Dia de vencimento do contrato dentro do mês (clamp no último dia)."""
+    try:
+        dia = int(dia_vencimento or 10)
+    except (TypeError, ValueError):
+        dia = 10
+    dia = max(1, min(dia, calendar.monthrange(ano, mes)[1]))
+    return date(ano, mes, dia)
+
+
+def _gerar_cobrancas_mes_atual(cur, dono, hoje=None):
+    """Gera a cobrança do mês atual dos contratos assinados, idempotente.
+
+    Chamado ao abrir o painel (GET /api/dashboard): na virada do mês, a
+    primeira abertura cria a cobrança; abrir de novo não duplica —
+    advisory lock por contrato+mês serializa aberturas simultâneas e
+    qualquer cobrança já existente no mês (pendente, paga, atrasada ou
+    até cancelada) impede criar outra.
+
+    Conservador de propósito, para não cobrar errado sozinho:
+    - só contrato ``assinado`` do próprio dono;
+    - só se o contrato já estava vigente no dia 1º do mês e continua
+      vigente no vencimento (mês parcial/pro-rata continua manual,
+      pelo botão de gerar cobrança);
+    - valor é o ``valor`` atual do contrato (reajuste já aplicado
+      entra), meio Pix, txid gerado se o proprietário tem chave Pix.
+    Não envia e-mail/WhatsApp: lembrete continua sendo do job diário.
+    Devolve a lista de IDs criados.
+    """
+    hoje = hoje or date.today()
+    primeiro = date(hoje.year, hoje.month, 1)
+    if dono:
+        cur.execute(
+            "select c.id, c.proprietario_id, c.valor, c.dia_vencimento, "
+            "c.inicio, c.fim, pr.chave_pix from contratos c "
+            "left join proprietarios pr on pr.id = c.proprietario_id "
+            "where c.status='assinado' and c.proprietario_id=%s "
+            "and c.inicio <= %s and c.fim >= %s",
+            (dono, primeiro, primeiro),
+        )
+    else:
+        cur.execute(
+            "select c.id, c.proprietario_id, c.valor, c.dia_vencimento, "
+            "c.inicio, c.fim, pr.chave_pix from contratos c "
+            "left join proprietarios pr on pr.id = c.proprietario_id "
+            "where c.status='assinado' and c.inicio <= %s and c.fim >= %s",
+            (primeiro, primeiro),
+        )
+    criadas = []
+    for contrato in cur.fetchall():
+        vencimento = _vencimento_no_mes(
+            hoje.year, hoje.month, contrato.get("dia_vencimento"))
+        fim = contrato.get("fim")
+        if isinstance(fim, str):
+            fim = date.fromisoformat(fim[:10])
+        if fim and fim < vencimento:
+            continue  # contrato termina antes do vencimento: manual
+        cur.execute(
+            "select pg_advisory_xact_lock(hashtext(%s))",
+            (f"cobranca-mes:{contrato['id']}:"
+             f"{hoje.year}-{hoje.month:02d}",),
+        )
+        cur.execute(
+            "select 1 from pagamentos where contrato_id=%s "
+            "and date_trunc('month', vencimento) = date_trunc('month', %s::date)",
+            (contrato["id"], vencimento),
+        )
+        if cur.fetchone():
+            continue
+        cur.execute(
+            "insert into pagamentos (contrato_id, vencimento, valor, meio) "
+            "values (%s, %s, %s, 'pix') returning id",
+            (contrato["id"], vencimento, contrato["valor"]),
+        )
+        pagamento = cur.fetchone()
+        if (contrato.get("chave_pix") or "").strip():
+            txid = gerar_txid(str(pagamento["id"]), str(vencimento))
+            cur.execute("update pagamentos set txid=%s where id=%s",
+                        (txid, pagamento["id"]))
+        cur.execute(
+            "insert into eventos_timeline "
+            "(contrato_id, tipo, descricao, ator) "
+            "values (%s, 'pagamento', %s, 'app')",
+            (contrato["id"],
+             f"Cobrança do mês gerada ao abrir o painel: "
+             f"R$ {float(contrato['valor']):.2f} "
+             f"vencimento {vencimento.strftime('%d/%m/%Y')}"),
+        )
+        criadas.append(str(pagamento["id"]))
+    return criadas
+
+
+def _imoveis_detalhe(cur, dono, hoje=None):
+    """Cards por imóvel do painel, com dados reais (1 linha por imóvel).
+
+    Imóvel + contrato assinado mais recente + cobrança em aberto mais
+    antiga dele. Status no vocabulário do dashboard.html:
+    atrasado | vence_breve (até 3 dias) | a_vencer | em_dia (contrato
+    sem cobrança em aberto) | vago (sem contrato assinado).
+    Só imóveis do dono; admin/modo local vê todos.
+    """
+    hoje = hoje or date.today()
+    filtro = "where i.proprietario_id=%s " if dono else ""
+    cur.execute(
+        "select i.id, i.endereco, i.cidade, i.uf, i.valor_aluguel, "
+        "i.disponivel, c.id as contrato_id, c.valor as contrato_valor, "
+        "inq.nome as inquilino, inq.telefone as telefone_inquilino, "
+        "p.valor as pagamento_valor, p.vencimento, "
+        "p.status as pagamento_status "
+        "from imoveis i "
+        "left join lateral (select * from contratos "
+        "  where imovel_id = i.id and status='assinado' "
+        "  order by criado_em desc limit 1) c on true "
+        "left join inquilinos inq on inq.id = c.inquilino_id "
+        "left join lateral (select * from pagamentos "
+        "  where contrato_id = c.id and status in ('pendente','atrasado') "
+        "  order by vencimento asc limit 1) p on true "
+        f"{filtro}order by i.criado_em desc limit 100",
+        (dono,) if dono else (),
+    )
+    detalhe = []
+    for row in cur.fetchall():
+        vencimento = row.get("vencimento")
+        if isinstance(vencimento, str):
+            vencimento = date.fromisoformat(vencimento[:10])
+        if not row.get("contrato_id"):
+            status = "vago"
+            valor = row.get("valor_aluguel")
+            vencimento = None
+        elif row.get("pagamento_status") is None:
+            status = "em_dia"
+            valor = row.get("contrato_valor")
+            vencimento = None
+        else:
+            valor = row.get("pagamento_valor")
+            if row["pagamento_status"] == "atrasado" or \
+                    (vencimento and vencimento < hoje):
+                status = "atrasado"
+            elif vencimento and (vencimento - hoje).days <= 3:
+                status = "vence_breve"
+            else:
+                status = "a_vencer"
+        detalhe.append({
+            "id": str(row["id"]),
+            "titulo": row.get("endereco"),
+            "endereco": row.get("endereco"),
+            "cidade": row.get("cidade"),
+            "uf": row.get("uf"),
+            "disponivel": row.get("disponivel"),
+            "inquilino": row.get("inquilino"),
+            "telefone_inquilino": row.get("telefone_inquilino"),
+            "contrato_id": (str(row["contrato_id"])
+                            if row.get("contrato_id") else None),
+            "valor": float(valor) if valor is not None else None,
+            "vencimento": vencimento.isoformat() if vencimento else None,
+            "status": status,
+        })
+    return detalhe
+
+
 @app.get("/api/dashboard")
 def dashboard():
     dono = _dono_id()
@@ -2670,9 +3180,28 @@ def dashboard():
         else " where"
     )
     args = (dono,) if dono else ()
+    cobrancas_mes_geradas = 0
+    cobrancas_mes_erro = False
     try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Cobranças do mês na virada: abrir o painel gera as que
+                # faltam (idempotente). Só para o proprietário dono (ou
+                # modo local aberto): admin só olhando não gera cobrança
+                # para todos os proprietários. Savepoint: se a geração
+                # falhar, o painel abre mesmo assim e avisa no payload.
+                if dono or not os.environ.get("APP_PASSWORD", "").strip():
+                    cur.execute("savepoint cobrancas_mes")
+                    try:
+                        criadas = _gerar_cobrancas_mes_atual(cur, dono)
+                        cur.execute("release savepoint cobrancas_mes")
+                        cobrancas_mes_geradas = len(criadas)
+                    except Exception:  # noqa: BLE001
+                        cur.execute("rollback to savepoint cobrancas_mes")
+                        cur.execute("release savepoint cobrancas_mes")
+                        logger.exception(
+                            "dashboard: falha ao gerar cobranças do mês")
+                        cobrancas_mes_erro = True
                 cur.execute(f"select count(*) as total from imoveis{f_imovel}", args)
                 imoveis = cur.fetchone()["total"]
                 if dono:
@@ -2792,8 +3321,16 @@ def dashboard():
                             "('aguardando_whatsapp','erro_email','sem_contato') "
                             "order by l.criado_em desc limit 20")
                     lembretes_pendentes = [_serializar_linha(r) for r in cur.fetchall()]
+                # Cards por imóvel (depois das cobranças do mês, para
+                # já refletir a cobrança recém-gerada na virada).
+                imoveis_detalhe = _imoveis_detalhe(cur, dono)
+            # Persiste as cobranças do mês geradas acima (se houve).
+            conn.commit()
         return jsonify(
             {
+                "cobrancas_mes_geradas": cobrancas_mes_geradas,
+                "cobrancas_mes_erro": cobrancas_mes_erro,
+                "imoveis_detalhe": imoveis_detalhe,
                 "lembretes_pendentes": lembretes_pendentes,
                 "email_lembretes_configurado": provedor_email() is not None,
                 "imoveis": imoveis,
@@ -3079,6 +3616,11 @@ def criar_manutencao(contrato_id):
     if not titulo:
         return jsonify({"erro": "Informe o título do chamado"}), 400
     try:
+        fotos = validar_urls_fotos([dados.get("foto_url") or ""])
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    foto_url = fotos[0] if fotos else None
+    try:
         with get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute("select id from contratos where id=%s", (contrato_id,))
@@ -3088,7 +3630,7 @@ def criar_manutencao(contrato_id):
                     "insert into manutencoes (contrato_id, titulo, descricao, foto_url) "
                     "values (%s, %s, %s, %s) returning id, criado_em",
                     (contrato_id, titulo, dados.get("descricao") or None,
-                     dados.get("foto_url") or None),
+                     foto_url),
                 )
                 chamado = cur.fetchone()
                 cur.execute(
@@ -3445,6 +3987,16 @@ def manifest():
 @app.get("/sw.js")
 def service_worker():
     return send_from_directory(str(ROOT), "sw.js", mimetype="application/javascript")
+
+
+@app.get("/layout.js")
+def layout_js():
+    return send_from_directory(str(ROOT), "layout.js", mimetype="application/javascript")
+
+
+@app.get("/formularios.js")
+def formularios_js():
+    return send_from_directory(str(ROOT), "formularios.js", mimetype="application/javascript")
 
 
 @app.get("/favicon.svg")
