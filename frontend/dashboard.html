@@ -23,6 +23,25 @@
   <a class="atalho" href="/cadastro-imovel.html"><b>Cadastrar imóvel</b><span>Adicione uma casa ou apartamento.</span></a>
 </div>
 
+<!-- Teste guiado: primeiros passos derivados dos dados reais do painel.
+     Pulável (fica guardado só neste aparelho) e some quando completa,
+     para não travar quem já usa o app. -->
+<section class="secao guia" id="secao-guia" hidden aria-label="Primeiros passos">
+  <div class="guia-topo">
+    <div>
+      <h2>Primeiros passos do seu teste</h2>
+      <p class="guia-texto">Quatro passos e seu primeiro aluguel já cobra organizado. <b id="guia-progresso-texto"></b></p>
+    </div>
+    <button type="button" class="btn secundario guia-pular" id="guia-pular">Pular por agora</button>
+  </div>
+  <div class="guia-barra" role="progressbar" aria-label="Progresso dos primeiros passos" aria-valuemin="0" aria-valuemax="4" id="guia-barra">
+    <span id="guia-barra-preenchida"></span>
+  </div>
+  <ol class="guia-passos" id="guia-passos"></ol>
+  <p class="guia-acao" id="guia-acao"></p>
+</section>
+<p class="guia-reabrir" id="guia-reabrir" hidden><button type="button" class="guia-link" id="guia-mostrar">Ver primeiros passos</button></p>
+
 <div id="resumo-mes" hidden>
   <div class="cards cards-principais">
     <div class="card destaque-verde"><span class="rotulo">Entrou no mês</span><b id="recebido">—</b></div>
@@ -175,6 +194,70 @@
     }).join('');
   }
 
+
+  /* Teste guiado (primeiros passos).
+   * Progresso derivado dos contadores reais de /api/dashboard — sem
+   * inventar etapa: imóvel, inquilino e contrato pelos totais; primeira
+   * cobrança quando já existe cobrança pendente ou valor no mês.
+   * "Pular" guarda a escolha só neste aparelho (localStorage) e deixa um
+   * link discreto para reabrir. Guia completo some sozinho. */
+  var GUIA_CHAVE = 'aluguel-seguro-guia-pulado-v1';
+  function guiaPassos(d) {
+    var alertas = d.alertas || {};
+    var temCobranca = (d.proximos_vencimentos || []).length > 0 ||
+      (alertas.vencidos || []).length > 0 ||
+      Number(d.a_receber_mes) > 0 || Number(d.recebido_mes) > 0 ||
+      Number(d.atrasado_total) > 0;
+    return [
+      { feito: Number(d.imoveis) > 0, titulo: 'Cadastrar o imóvel',
+        texto: 'Casa ou apartamento que você aluga.', href: '/cadastro-imovel.html', cta: 'Cadastrar imóvel' },
+      { feito: Number(d.inquilinos) > 0, titulo: 'Cadastrar o inquilino',
+        texto: 'Quem mora no imóvel e paga o aluguel.', href: '/cadastro-inquilino.html', cta: 'Cadastrar inquilino' },
+      { feito: Number(d.contratos_total) > 0, titulo: 'Criar o contrato',
+        texto: 'Valor, vencimento e garantia, pronto para assinar no gov.br.', href: '/cadastro-contrato.html', cta: 'Criar contrato' },
+      { feito: temCobranca, titulo: 'Gerar a primeira cobrança Pix',
+        texto: 'QR Code direto para a sua conta, sem taxa.', href: '/pagamentos.html', cta: 'Ir para cobranças' }
+    ];
+  }
+  function desenharGuia(d) {
+    var passos = guiaPassos(d);
+    var feitos = passos.filter(function (p) { return p.feito; }).length;
+    var pulado = false;
+    try { pulado = localStorage.getItem(GUIA_CHAVE) === '1'; } catch (e) { /* sem storage: mostra o guia */ }
+    var completo = feitos === passos.length;
+    mostrar('secao-guia', !completo && !pulado);
+    mostrar('guia-reabrir', !completo && pulado);
+    if (completo || pulado) return;
+    document.getElementById('guia-progresso-texto').textContent =
+      feitos + ' de ' + passos.length + ' feitos.';
+    var barra = document.getElementById('guia-barra');
+    barra.setAttribute('aria-valuenow', String(feitos));
+    document.getElementById('guia-barra-preenchida').style.width =
+      Math.round(feitos / passos.length * 100) + '%';
+    var proximo = passos.find(function (p) { return !p.feito; });
+    document.getElementById('guia-passos').innerHTML = passos.map(function (p) {
+      var estado = p.feito ? 'feito' : (p === proximo ? 'atual' : 'pendente');
+      var marca = p.feito ? '✓' : (p === proximo ? '→' : '○');
+      return '<li class="guia-passo ' + estado + '">' +
+        '<span class="guia-marca" aria-hidden="true">' + marca + '</span>' +
+        '<span><b>' + esc(p.titulo) + '</b><small>' + esc(p.texto) + '</small></span></li>';
+    }).join('');
+    document.getElementById('guia-acao').innerHTML = proximo
+      ? '<a class="btn btn-verde" href="' + esc(proximo.href) + '">' + esc(proximo.cta) + '</a>' +
+        ' <a class="guia-link" href="/novo-aluguel.html">ou fazer tudo de uma vez em + Novo aluguel</a>'
+      : '';
+  }
+  document.getElementById('guia-pular').addEventListener('click', function () {
+    try { localStorage.setItem(GUIA_CHAVE, '1'); } catch (e) { /* segue sem guardar */ }
+    mostrar('secao-guia', false);
+    mostrar('guia-reabrir', true);
+  });
+  document.getElementById('guia-mostrar').addEventListener('click', function () {
+    try { localStorage.removeItem(GUIA_CHAVE); } catch (e) { /* segue */ }
+    mostrar('guia-reabrir', false);
+    mostrar('secao-guia', true);
+  });
+
   document.addEventListener('click', function (e) {
     var b = e.target.closest('button.cobrar-wa');
     if (!b) return;
@@ -205,6 +288,7 @@
     }
 
     desenharImoveis(d);
+    desenharGuia(d);
 
     var alertas = d.alertas || {};
     var itens = [];

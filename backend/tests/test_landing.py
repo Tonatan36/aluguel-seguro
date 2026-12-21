@@ -7,8 +7,8 @@ def test_raiz_sem_login_mostra_landing():
     resp = client.get("/")
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert "Segurança para o proprietário. Tudo registrado." in html
-    assert "Começar 30 dias grátis" in html
+    assert "Receba seu aluguel direto no Pix, sem taxa" in html
+    assert "Testar 30 dias grátis, sem cartão" in html
     assert 'href="/cadastro.html"' in html
     assert 'href="/login.html"' in html
     assert 'href="/login-inquilino.html"' in html
@@ -42,7 +42,7 @@ def test_raiz_inquilino_logado_vai_a_area_dele():
     resp = client.get("/")
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert "Segurança para o proprietário" not in html
+    assert "Receba seu aluguel direto no Pix" not in html
 
 
 def test_termos_e_privacidade_publicos():

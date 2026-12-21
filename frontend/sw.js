@@ -3,7 +3,7 @@
 // Páginas HTML: network-first (sempre tenta a rede, cache só como fallback offline).
 // Rotas /api/*: NUNCA passam pelo cache — sempre rede, para o status da
 // cobrança (pendente/atrasado/pago, comprovante enviado) nunca ficar velho.
-var CACHE = "aluguel-seguro-v2";
+var CACHE = "aluguel-seguro-v3";
 var ESTATICOS = ["/estilos.css", "/favicon.svg", "/manifest.json"];
 
 self.addEventListener("install", function (e) {

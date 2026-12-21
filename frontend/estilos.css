@@ -208,3 +208,30 @@ input, select, textarea { min-height: 48px; font-size: 1rem; }
   .imoveis-cards { grid-template-columns: 1fr; }
   .linha-campos button { width: 100%; }
 }
+
+/* Entrada simples: promessa única + provas curtas */
+.hero h1 { font-size: 2.7rem; max-width: 780px; }
+.hero-provas { list-style: none; display: flex; gap: .6rem; justify-content: center; flex-wrap: wrap; padding: 0; margin: 1.4rem 0 0; }
+.hero-provas li { background: #fff; border: 1px solid var(--borda); border-radius: 999px; padding: .45rem .95rem; font-weight: 700; color: var(--azul); font-size: .92rem; }
+.hero-provas li::before { content: "✓ "; color: var(--verde); }
+.hero-acesso { color: var(--cinza); font-size: .92rem; margin: 1rem 0 0; }
+@media (max-width: 640px) { .hero h1 { font-size: 1.9rem; } .hero-provas li { width: 100%; } }
+
+/* Teste guiado: primeiros passos no painel */
+.guia { border-top: 4px solid var(--verde); }
+.guia-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+.guia-topo h2 { margin-bottom: .25rem; }
+.guia-texto { color: #334155; margin: 0; }
+.guia-pular { min-height: 44px; }
+.guia-barra { background: var(--fundo); border: 1px solid var(--borda); border-radius: 999px; height: 12px; overflow: hidden; margin: 1rem 0; }
+.guia-barra span { display: block; height: 100%; width: 0; background: var(--verde); border-radius: 999px; transition: width .3s ease; }
+.guia-passos { list-style: none; padding: 0; margin: 0; display: grid; gap: .55rem; }
+.guia-passo { display: flex; gap: .7rem; align-items: flex-start; background: var(--fundo); border: 1px solid var(--borda); border-radius: 12px; padding: .7rem .9rem; }
+.guia-passo small { display: block; color: var(--cinza); }
+.guia-passo.feito { opacity: .75; }
+.guia-passo.feito b { text-decoration: line-through; }
+.guia-passo.atual { background: var(--verde-claro); border-color: var(--verde); }
+.guia-marca { font-weight: 800; color: var(--verde); min-width: 1.2rem; text-align: center; }
+.guia-acao { margin: 1rem 0 0; display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; }
+.guia-link { background: none !important; border: none !important; color: var(--azul-claro) !important; padding: .3rem 0 !important; min-height: auto; font-size: .92rem; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.guia-reabrir { margin: .6rem 0 0; }
