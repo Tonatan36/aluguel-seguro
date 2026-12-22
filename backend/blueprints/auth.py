@@ -233,28 +233,55 @@ def definir_acesso_inquilino(inquilino_id):
     try:
         with core.get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("select id, nome from inquilinos where id=%s",
-                            (inquilino_id,))
+                tem_proprietario = _inquilino_tem_proprietario(cur)
+                if tem_proprietario:
+                    cur.execute(
+                        "select id, nome, proprietario_id from inquilinos where id=%s",
+                        (inquilino_id,))
+                else:
+                    cur.execute("select id, nome from inquilinos where id=%s",
+                                (inquilino_id,))
                 inquilino = cur.fetchone()
                 if not inquilino:
                     return jsonify({"erro": "Inquilino não encontrado"}), 404
-                if dono:
+                dono_inquilino = (inquilino.get("proprietario_id")
+                                  if isinstance(inquilino, dict) else None)
+                if dono and not (dono_inquilino
+                                 and str(dono_inquilino) == str(dono)):
+                    # Sem vínculo direto (010), vale o contrato do dono.
                     cur.execute(
                         "select 1 from contratos where inquilino_id=%s and proprietario_id=%s limit 1",
                         (inquilino_id, dono),
                     )
                     if not cur.fetchone():
                         return _sem_acesso()
-                cur.execute(
-                    "select id from inquilinos where lower(email)=%s and id<>%s",
-                    (email, inquilino_id),
-                )
+                # E-mail de login único por proprietário (010): o
+                # mesmo e-mail sob outro dono não bloqueia.
+                escopo = dono or dono_inquilino
+                if tem_proprietario and escopo:
+                    cur.execute(
+                        "select id from inquilinos where lower(email)=%s "
+                        "and id<>%s and proprietario_id=%s",
+                        (email, inquilino_id, escopo),
+                    )
+                else:
+                    cur.execute(
+                        "select id from inquilinos where lower(email)=%s and id<>%s",
+                        (email, inquilino_id),
+                    )
                 if cur.fetchone():
                     return jsonify({"erro": "Esse e-mail já é o login de outro inquilino"}), 400
-                cur.execute(
-                    "update inquilinos set email=%s, senha_hash=%s where id=%s",
-                    (email, generate_password_hash(senha), inquilino_id),
-                )
+                if tem_proprietario and dono:
+                    cur.execute(
+                        "update inquilinos set email=%s, senha_hash=%s, "
+                        "proprietario_id=coalesce(proprietario_id, %s) where id=%s",
+                        (email, generate_password_hash(senha), dono, inquilino_id),
+                    )
+                else:
+                    cur.execute(
+                        "update inquilinos set email=%s, senha_hash=%s where id=%s",
+                        (email, generate_password_hash(senha), inquilino_id),
+                    )
             conn.commit()
         # Boas-vindas sem a senha: o proprietário passa a senha inicial.
         email_enviado = _enviar_email_sistema(
@@ -280,11 +307,20 @@ def redefinir_senha_inquilino(inquilino_id):
     try:
         with core.get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("select id, email from inquilinos where id=%s", (inquilino_id,))
+                tem_proprietario = _inquilino_tem_proprietario(cur)
+                if tem_proprietario:
+                    cur.execute(
+                        "select id, email, proprietario_id from inquilinos where id=%s",
+                        (inquilino_id,))
+                else:
+                    cur.execute("select id, email from inquilinos where id=%s", (inquilino_id,))
                 inq = cur.fetchone()
                 if not inq:
                     return jsonify({"erro": "Inquilino não encontrado"}), 404
-                if dono:
+                dono_inquilino = (inq.get("proprietario_id")
+                                  if isinstance(inq, dict) else None)
+                if dono and not (dono_inquilino
+                                 and str(dono_inquilino) == str(dono)):
                     cur.execute(
                         "select 1 from contratos where inquilino_id=%s and proprietario_id=%s limit 1",
                         (inquilino_id, dono),
@@ -315,12 +351,21 @@ def login_inquilino():
     try:
         with core.get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Migração 010: o mesmo e-mail pode existir sob
+                # proprietários diferentes; a senha decide qual
+                # cadastro entra. Sem duplicados, é o login de antes.
                 cur.execute(
-                    "select id, nome, senha_hash from inquilinos where lower(email)=%s",
+                    "select id, nome, senha_hash from inquilinos "
+                    "where lower(email)=%s order by criado_em",
                     (email,),
                 )
-                row = cur.fetchone()
-        if row and row.get("senha_hash") and check_password_hash(row["senha_hash"], senha):
+                candidatos = cur.fetchall()
+        row = next(
+            (c for c in candidatos
+             if c.get("senha_hash")
+             and check_password_hash(c["senha_hash"], senha)),
+            None)
+        if row:
             # Papéis não se misturam: sair da sessão de proprietário.
             session.pop("logado", None); session.pop("proprietario_id", None)
             session["inquilino_logado"] = True

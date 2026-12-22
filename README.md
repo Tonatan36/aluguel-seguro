@@ -145,7 +145,7 @@ está na seção [Variáveis de ambiente](#variáveis-de-ambiente).
    `DATABASE_URL` no `.env` (ela fica só no servidor).
 2. No SQL Editor do Neon, rode o `schema.sql` (banco novo).
 3. Rode as migrações de `migrations/` **em ordem numérica**
-   (`001` … `009`). As migrações são idempotentes
+   (`001` … `010`). As migrações são idempotentes
    (`if not exists`), então rodar de novo não duplica nada. Num banco
    que já existe, rode apenas as migrações ainda não aplicadas.
 
@@ -354,7 +354,7 @@ suíte automaticamente em cada push e pull request (Python 3.12).
 │   ├── requirements-dev.txt # dependências de teste (pytest)
 │   └── tests/               # suíte pytest (sem banco)
 ├── frontend/                # páginas HTML, CSS e JavaScript do app
-├── migrations/              # migrações SQL numeradas (001–009), idempotentes
+├── migrations/              # migrações SQL numeradas (001–010), idempotentes
 ├── schema.sql               # schema inicial do banco (PostgreSQL/Neon)
 ├── .env.example             # modelo de variáveis de ambiente (sem valores)
 ├── render.yaml              # Blueprint de deploy no Render

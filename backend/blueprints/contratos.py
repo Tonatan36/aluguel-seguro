@@ -147,16 +147,50 @@ def criar_contrato():
                                if isinstance(imovel, dict) else imovel[0])
                 if str(dono_imovel) != str(proprietario_id):
                     return _sem_acesso()
-                cur.execute(
-                    "select id from inquilinos where id=%s", (inquilino_id,))
-                if not cur.fetchone():
+                tem_proprietario = _inquilino_tem_proprietario(cur)
+                if tem_proprietario:
+                    cur.execute(
+                        "select id, proprietario_id, email from inquilinos "
+                        "where id=%s", (inquilino_id,))
+                else:
+                    cur.execute(
+                        "select id from inquilinos where id=%s", (inquilino_id,))
+                inquilino = cur.fetchone()
+                if not inquilino:
                     return jsonify({"erro": "Inquilino não encontrado"}), 404
+                dono_inquilino = (inquilino.get("proprietario_id")
+                                  if isinstance(inquilino, dict) else None)
+                if dono_inquilino and str(dono_inquilino) != str(proprietario_id):
+                    # Inquilino cadastrado por outro proprietário
+                    # (migração 010), mesmo sem contrato ainda.
+                    return _sem_acesso()
                 cur.execute(
                     "select 1 from contratos where inquilino_id=%s "
                     "and proprietario_id<>%s limit 1",
                     (inquilino_id, proprietario_id))
                 if cur.fetchone():
                     return _sem_acesso()
+                if tem_proprietario and not dono_inquilino:
+                    # Órfão antigo (admin/antes da 010): o contrato
+                    # amarra ao proprietário, se o e-mail não colidir
+                    # com outro inquilino do mesmo dono.
+                    email_inq = (inquilino.get("email")
+                                 if isinstance(inquilino, dict) else None)
+                    if email_inq:
+                        cur.execute(
+                            "select id from inquilinos "
+                            "where lower(email)=lower(%s) "
+                            "and proprietario_id=%s and id<>%s limit 1",
+                            (email_inq, proprietario_id, inquilino_id))
+                        if cur.fetchone():
+                            return jsonify({
+                                "erro": "Esse e-mail já está cadastrado para "
+                                        "outro inquilino seu. Confira o "
+                                        "cadastro antes de criar o contrato."}), 409
+                    cur.execute(
+                        "update inquilinos set proprietario_id=%s "
+                        "where id=%s and proprietario_id is null",
+                        (proprietario_id, inquilino_id))
                 cur.execute(
                     "insert into contratos "
                     "(imovel_id, inquilino_id, proprietario_id, valor, inicio, "
