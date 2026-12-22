@@ -737,6 +737,24 @@ def _tabela_existe(cur, tabela):
     return cur.fetchone() is not None
 
 
+def _coluna_existe(cur, tabela, coluna):
+    cur.execute(
+        "select 1 from information_schema.columns "
+        "where table_schema='public' and table_name=%s and column_name=%s",
+        (tabela, coluna))
+    return cur.fetchone() is not None
+
+
+def _inquilino_tem_proprietario(cur):
+    """True se a migração 010 já rodou (inquilinos.proprietario_id).
+
+    Sem a coluna, o cadastro de inquilino por proprietário logado
+    responde 503 pedindo a 010 em vez de criar inquilino órfão ou
+    quebrar com 500; admin/modo local seguem no caminho antigo.
+    """
+    return _coluna_existe(cur, "inquilinos", "proprietario_id")
+
+
 def _processar_lembretes(cur, hoje=None):
     """Gera lembretes devidos (3 dias antes / vencimento / atraso).
 
@@ -872,9 +890,13 @@ def _erro_banco_cadastro_inquilino(exc):
         return ("Já existe um inquilino com um dado repetido (e-mail ou documento). "
                 "Confira os dados ou deixe o e-mail em branco."), 409
     if pgcode in ("42703", "42P01"):  # undefined_column / undefined_table
+        if coluna == "proprietario_id":
+            return ("Falta a migração 010 no banco. Rode "
+                    "migrations/010-inquilino-proprietario.sql no SQL "
+                    "Editor do Neon e tente de novo."), 503
         detalhe = f" ({coluna})" if coluna else ""
         return (f"Falta uma migração no banco{detalhe}. Rode as migrações "
-                "001 a 006 no SQL Editor do Neon e tente de novo."), 500
+                "001 a 010 no SQL Editor do Neon e tente de novo."), 500
     if pgcode == "23502":  # not_null_violation
         return "Falta um campo obrigatório do inquilino. Confira o nome e tente de novo.", 400
     if pgcode == "22003":  # numeric_value_out_of_range

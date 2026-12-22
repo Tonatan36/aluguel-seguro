@@ -210,7 +210,18 @@ def listar_inquilinos():
     try:
         with core.get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                if dono:
+                if dono and _inquilino_tem_proprietario(cur):
+                    # Migração 010: vê os próprios (mesmo sem contrato
+                    # ainda) e os antigos ligados por contrato.
+                    cur.execute(
+                        "select id, nome, email, telefone, cpf, renda_mensal, "
+                        "garantia_tipo, criado_em from inquilinos "
+                        "where proprietario_id=%s "
+                        "or id in (select inquilino_id from contratos where proprietario_id=%s) "
+                        "order by criado_em desc limit 50",
+                        (dono, dono),
+                    )
+                elif dono:
                     cur.execute(
                         "select id, nome, email, telefone, cpf, renda_mensal, "
                         "garantia_tipo, criado_em from inquilinos "
@@ -268,27 +279,57 @@ def criar_inquilino():
             return jsonify({"erro": "Renda mensal inválida. Confira o valor e tente de novo."}), 400
     else:
         renda = None
+    dono = _dono_id()
     try:
         with core.get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                tem_proprietario = _inquilino_tem_proprietario(cur)
+                if dono and not tem_proprietario:
+                    # Sem a 010 não dá para amarrar o inquilino ao
+                    # dono: não criar órfão nem reservar e-mail alheio.
+                    return jsonify({
+                        "erro": "Falta a migração 010 no banco. Rode "
+                                "migrations/010-inquilino-proprietario.sql "
+                                "no SQL Editor do Neon e tente de novo.",
+                        "migracao_pendente": "010"}), 503
                 if email:
-                    # Mesmo critério do índice único do login (lower(email)).
-                    cur.execute(
-                        "select id from inquilinos where lower(email)=lower(%s) limit 1",
-                        (email,),
-                    )
+                    # E-mail único POR proprietário (migração 010): o
+                    # mesmo e-mail em outro dono não bloqueia nem
+                    # reserva. Admin/modo local (sem dono) mantém a
+                    # checagem global de antes.
+                    if dono:
+                        cur.execute(
+                            "select id from inquilinos "
+                            "where lower(email)=lower(%s) and proprietario_id=%s limit 1",
+                            (email, dono),
+                        )
+                    else:
+                        cur.execute(
+                            "select id from inquilinos where lower(email)=lower(%s) limit 1",
+                            (email,),
+                        )
                     if cur.fetchone():
                         return jsonify({"erro": "Esse e-mail já está cadastrado para outro "
                                                 "inquilino. Use outro e-mail ou deixe o "
                                                 "e-mail em branco."}), 409
-                cur.execute(
-                    "insert into inquilinos "
-                    "(nome, email, telefone, cpf, rg, estado_civil, profissao, endereco, renda_mensal, "
-                    " garantia_tipo, garantia_detalhe) "
-                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
-                    (nome, email, telefone, cpf, rg, estado_civil, profissao,
-                     endereco, renda, garantia_tipo, garantia_detalhe),
-                )
+                if tem_proprietario:
+                    cur.execute(
+                        "insert into inquilinos "
+                        "(nome, email, telefone, cpf, rg, estado_civil, profissao, endereco, renda_mensal, "
+                        " garantia_tipo, garantia_detalhe, proprietario_id) "
+                        "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
+                        (nome, email, telefone, cpf, rg, estado_civil, profissao,
+                         endereco, renda, garantia_tipo, garantia_detalhe, dono),
+                    )
+                else:
+                    cur.execute(
+                        "insert into inquilinos "
+                        "(nome, email, telefone, cpf, rg, estado_civil, profissao, endereco, renda_mensal, "
+                        " garantia_tipo, garantia_detalhe) "
+                        "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id, criado_em",
+                        (nome, email, telefone, cpf, rg, estado_civil, profissao,
+                         endereco, renda, garantia_tipo, garantia_detalhe),
+                    )
                 inquilino = cur.fetchone()
                 cur.execute(
                     "insert into eventos_timeline "

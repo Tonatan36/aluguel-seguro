@@ -64,10 +64,15 @@ create table if not exists inquilinos (
   garantia_tipo text, -- fiador | seguro_fianca | caucao | sem_garantia
   garantia_detalhe text,
   senha_hash text, -- login do inquilino (hash werkzeug, definido pelo proprietário)
+  proprietario_id uuid references proprietarios(id), -- dono do cadastro (migração 010; null = órfão antigo/admin)
   criado_em timestamptz not null default now()
 );
 
-create unique index if not exists idx_inquilinos_email_login on inquilinos (lower(email)) where email is not null and email <> '';
+-- E-mail único por proprietário (migração 010), não no sistema inteiro.
+create index if not exists idx_inquilinos_proprietario on inquilinos(proprietario_id);
+create unique index if not exists idx_inquilinos_proprietario_email
+  on inquilinos(proprietario_id, lower(email))
+  where proprietario_id is not null and email is not null and email <> '';
 
 create table if not exists contratos (
   id uuid primary key default gen_random_uuid(),
