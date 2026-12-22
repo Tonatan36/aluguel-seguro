@@ -64,13 +64,14 @@
 
 <script>
   var API = ''; // mesma origem: funciona local e no deploy
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
   function carregarVistorias() {
     fetch(API + '/api/vistorias').then(function (r) { return r.json(); }).then(function (dados) {
       var ul = document.getElementById('vistorias');
       if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nenhuma vistoria ainda.</li>'; return; }
       ul.innerHTML = dados.map(function (v) {
-        var fotos = (v.fotos_url || []).map(function (u) { return '<br><a href="' + u + '" target="_blank">Foto</a>'; }).join('');
-        return '<li>Vistoria de ' + v.tipo + ' · ' + (v.observacoes || 'sem observações') + fotos + '</li>';
+        var fotos = (v.fotos_url || []).map(function (u) { return '<br><a href="' + esc(u) + '" target="_blank" rel="noopener">Foto</a>'; }).join('');
+        return '<li>Vistoria de ' + esc(v.tipo) + ' · ' + esc(v.observacoes || 'sem observações') + fotos + '</li>';
       }).join('');
     });
   }
@@ -78,7 +79,7 @@
     var sel = document.getElementById('contrato');
     if (!Array.isArray(dados) || !dados.length) { sel.innerHTML = '<option value="">Nenhum contrato cadastrado ainda</option>'; return; }
     sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
-      return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+      return '<option value="' + esc(c.id) + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + esc(c.inicio) + ' a ' + esc(c.fim) + '</option>';
     }).join('');
   }).catch(function () {
     document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';
@@ -89,7 +90,7 @@
     fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
       if (!Array.isArray(dados)) return;
       sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
-        return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+        return '<option value="' + esc(c.id) + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + esc(c.inicio) + ' a ' + esc(c.fim) + '</option>';
       }).join('');
     });
   }
@@ -104,8 +105,8 @@
         var vs = lista.filter(function (v) { return v.tipo === tipo; });
         if (!vs.length) return '<div><h3>' + titulo + '</h3><p>Nenhuma vistoria de ' + tipo + ' ainda.</p></div>';
         var fotos = [];
-        vs.forEach(function (v) { (v.fotos_url || []).forEach(function (u) { fotos.push('<a href="' + u + '" target="_blank"><img src="' + u + '" style="max-width:100%;margin-bottom:.5rem" alt="Foto de vistoria"></a>'); }); });
-        return '<div><h3>' + titulo + '</h3><p>' + vs.map(function (v) { return v.observacoes || 'sem observações'; }).join(' · ') + '</p>' + (fotos.join('') || '<p>Sem fotos.</p>') + '</div>';
+        vs.forEach(function (v) { (v.fotos_url || []).forEach(function (u) { fotos.push('<a href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" style="max-width:100%;margin-bottom:.5rem" alt="Foto de vistoria"></a>'); }); });
+        return '<div><h3>' + titulo + '</h3><p>' + vs.map(function (v) { return esc(v.observacoes || 'sem observações'); }).join(' · ') + '</p>' + (fotos.join('') || '<p>Sem fotos.</p>') + '</div>';
       }
       box.innerHTML = coluna('entrada', 'Entrada') + coluna('saida', 'Saída');
     });
@@ -139,7 +140,7 @@
     fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
       if (!Array.isArray(dados)) return;
       sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
-        return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+        return '<option value="' + esc(c.id) + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + esc(c.inicio) + ' a ' + esc(c.fim) + '</option>';
       }).join('');
     });
   }
@@ -154,8 +155,8 @@
         var vs = lista.filter(function (v) { return v.tipo === tipo; });
         if (!vs.length) return '<div><h3>' + titulo + '</h3><p>Nenhuma vistoria de ' + tipo + ' ainda.</p></div>';
         var fotos = [];
-        vs.forEach(function (v) { (v.fotos_url || []).forEach(function (u) { fotos.push('<a href="' + u + '" target="_blank"><img src="' + u + '" style="max-width:100%;margin-bottom:.5rem" alt="Foto de vistoria"></a>'); }); });
-        return '<div><h3>' + titulo + '</h3><p>' + vs.map(function (v) { return v.observacoes || 'sem observações'; }).join(' · ') + '</p>' + (fotos.join('') || '<p>Sem fotos.</p>') + '</div>';
+        vs.forEach(function (v) { (v.fotos_url || []).forEach(function (u) { fotos.push('<a href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" style="max-width:100%;margin-bottom:.5rem" alt="Foto de vistoria"></a>'); }); });
+        return '<div><h3>' + titulo + '</h3><p>' + vs.map(function (v) { return esc(v.observacoes || 'sem observações'); }).join(' · ') + '</p>' + (fotos.join('') || '<p>Sem fotos.</p>') + '</div>';
       }
       box.innerHTML = coluna('entrada', 'Entrada') + coluna('saida', 'Saída');
     });
@@ -170,7 +171,7 @@
     fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {
       if (!Array.isArray(dados)) return;
       sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (c) {
-        return '<option value="' + c.id + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + c.inicio + ' a ' + c.fim + '</option>';
+        return '<option value="' + esc(c.id) + '">R$ ' + parseFloat(c.valor).toFixed(2) + ' · ' + esc(c.inicio) + ' a ' + esc(c.fim) + '</option>';
       }).join('');
     });
   }
@@ -185,8 +186,8 @@
         var vs = lista.filter(function (v) { return v.tipo === tipo; });
         if (!vs.length) return '<div><h3>' + titulo + '</h3><p>Nenhuma vistoria de ' + tipo + ' ainda.</p></div>';
         var fotos = [];
-        vs.forEach(function (v) { (v.fotos_url || []).forEach(function (u) { fotos.push('<a href="' + u + '" target="_blank"><img src="' + u + '" style="max-width:100%;margin-bottom:.5rem" alt="Foto de vistoria"></a>'); }); });
-        return '<div><h3>' + titulo + '</h3><p>' + vs.map(function (v) { return v.observacoes || 'sem observações'; }).join(' · ') + '</p>' + (fotos.join('') || '<p>Sem fotos.</p>') + '</div>';
+        vs.forEach(function (v) { (v.fotos_url || []).forEach(function (u) { fotos.push('<a href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" style="max-width:100%;margin-bottom:.5rem" alt="Foto de vistoria"></a>'); }); });
+        return '<div><h3>' + titulo + '</h3><p>' + vs.map(function (v) { return esc(v.observacoes || 'sem observações'); }).join(' · ') + '</p>' + (fotos.join('') || '<p>Sem fotos.</p>') + '</div>';
       }
       box.innerHTML = coluna('entrada', 'Entrada') + coluna('saida', 'Saída');
     });

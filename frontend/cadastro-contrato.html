@@ -108,6 +108,7 @@ Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois
     var v = document.getElementById(id).value.trim();
     return v !== '' && v.replace(/\D/g, '').length !== 8;
   }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
   function carregar(url, selId, rotulo) {
     return fetch(API + url).then(function (r) { return r.json(); }).then(function (dados) {
       var sel = document.getElementById(selId);
@@ -117,7 +118,7 @@ Status inicial: <strong>rascunho</strong>. Assinatura gov.br e PDF entram depois
       }
       sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (d) {
         var texto = d.nome || d.endereco || d.id;
-        return '<option value="' + d.id + '">' + texto + '</option>';
+        return '<option value="' + esc(d.id) + '">' + esc(texto) + '</option>';
       }).join('');
     });
   }

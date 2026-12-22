@@ -76,9 +76,20 @@ def criar_pagamento():
     if valor <= 0:
         return jsonify({"erro": "valor precisa ser maior que zero"}), 400
     meio = (dados.get("meio") or "pix").lower()
+    dono = _dono_id()
+    if _inquilino_sessao_id() and not dono and not _logado_admin():
+        return _sem_acesso()
     try:
         with core.get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Isolamento: só cria cobrança em contrato do próprio
+                # dono (admin APP_PASSWORD segue sem dono). Sem isto,
+                # outro proprietário gerava Pix com a chave da vítima.
+                dono_contrato = _dono_do_contrato(cur, contrato_id)
+                if dono_contrato is None:
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                if dono and str(dono_contrato) != str(dono):
+                    return _sem_acesso()
                 cur.execute(
                     "insert into pagamentos "
                     "(contrato_id, vencimento, valor, meio) "
