@@ -133,6 +133,30 @@ def criar_contrato():
                 bloqueio = _bloqueio_cadastro(cur, proprietario_id, "contrato")
                 if bloqueio:
                     return bloqueio
+                # Isolamento: imóvel precisa ser do proprietário e o
+                # inquilino não pode estar ligado a outro dono.
+                # Inquilino recém-cadastrado (Novo aluguel) ainda não
+                # tem contrato, então passa normalmente.
+                cur.execute(
+                    "select proprietario_id from imoveis where id=%s",
+                    (imovel_id,))
+                imovel = cur.fetchone()
+                if not imovel:
+                    return jsonify({"erro": "Imóvel não encontrado"}), 404
+                dono_imovel = (imovel["proprietario_id"]
+                               if isinstance(imovel, dict) else imovel[0])
+                if str(dono_imovel) != str(proprietario_id):
+                    return _sem_acesso()
+                cur.execute(
+                    "select id from inquilinos where id=%s", (inquilino_id,))
+                if not cur.fetchone():
+                    return jsonify({"erro": "Inquilino não encontrado"}), 404
+                cur.execute(
+                    "select 1 from contratos where inquilino_id=%s "
+                    "and proprietario_id<>%s limit 1",
+                    (inquilino_id, proprietario_id))
+                if cur.fetchone():
+                    return _sem_acesso()
                 cur.execute(
                     "insert into contratos "
                     "(imovel_id, inquilino_id, proprietario_id, valor, inicio, "
@@ -341,9 +365,17 @@ def criar_vistoria():
         fotos = validar_urls_fotos(fotos)
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
+    dono = _dono_id()
+    if _inquilino_sessao_id() and not dono and not _logado_admin():
+        return _sem_acesso()
     try:
         with core.get_conn() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                dono_contrato = _dono_do_contrato(cur, contrato_id)
+                if dono_contrato is None:
+                    return jsonify({"erro": "Contrato não encontrado"}), 404
+                if dono and str(dono_contrato) != str(dono):
+                    return _sem_acesso()
                 cur.execute(
                     "insert into vistorias "
                     "(contrato_id, tipo, fotos_url, observacoes, realizada_em) "

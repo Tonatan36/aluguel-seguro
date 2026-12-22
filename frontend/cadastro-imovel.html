@@ -129,6 +129,7 @@
     lista.prepend(item);
   }
 
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
   // Carrega os proprietários cadastrados.
   fetch(API + '/api/proprietarios').then(function (r) { return r.json(); }).then(function (dados) {
     var sel = document.getElementById('proprietario');
@@ -137,7 +138,7 @@
       return;
     }
     sel.innerHTML = '<option value="">Selecione</option>' + dados.map(function (p) {
-      return '<option value="' + p.id + '">' + p.nome + '</option>';
+      return '<option value="' + esc(p.id) + '">' + esc(p.nome) + '</option>';
     }).join('');
   }).catch(function () {
     document.getElementById('aviso').textContent = 'Não foi possível conectar. Tente novamente em instantes.';

@@ -167,7 +167,7 @@
     fetch(API + '/api/timeline').then(function (r) { return r.json(); }).then(function (dados) {
       var ul = document.getElementById('timeline');
       if (!Array.isArray(dados) || !dados.length) { ul.innerHTML = '<li>Nada registrado ainda.</li>'; return; }
-      ul.innerHTML = dados.map(function (e) { return '<li>' + e.tipo + ' — ' + e.descricao + '</li>'; }).join('');
+      ul.innerHTML = dados.map(function (e) { return '<li>' + esc(e.tipo) + ' — ' + esc(e.descricao) + '</li>'; }).join('');
     });
   }
   fetch(API + '/api/contratos').then(function (r) { return r.json(); }).then(function (dados) {

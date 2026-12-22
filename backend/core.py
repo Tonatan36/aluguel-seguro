@@ -242,6 +242,30 @@ def _pagamento_acessivel_ao_dono(cur, pagamento_id):
     return None
 
 
+@app.after_request
+def _headers_seguranca(resposta):
+    """Headers de segurança em todas as respostas.
+
+    CSP permite script/style inline porque as telas atuais usam
+    <script> embutido; mesmo assim bloqueia script de fora,
+    iframe de terceiros e form para fora. HSTS só em HTTPS.
+    """
+    resposta.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resposta.headers.setdefault("X-Frame-Options", "DENY")
+    resposta.headers.setdefault("Referrer-Policy", "same-origin")
+    resposta.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+        "connect-src 'self' https://viacep.com.br; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+    from flask import request as _req
+    if _req.is_secure:
+        resposta.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return resposta
+
+
 @app.before_request
 def _proteger():
     from flask import request, session
